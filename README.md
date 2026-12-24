@@ -23,3 +23,9 @@ Configuracoes locais Firebase (`GoogleService-Info.plist` e `google-services.jso
 Ainda faltam agendamento, fontes oficiais, revisao editorial de dados reais, integracao e validacao completas de autenticacao/sincronizacao, alertas, deploy, backup e testes finais. Um edital oficial foi simulado apenas em banco de teste com amostra parcial; nao foi publicado. Exemplos locais nao sao conteudo oficial.
 
 Veja `MAPA.md` e `backend/EDITORIAL.md` para contexto e fluxo editorial. Publicacao de conteudo real exige conferencia humana da fonte e das paginas.
+
+## Teste do executor de migracoes
+
+O teste `backend/test/migrate.test.js` e opcional: sem `MIGRATION_TEST_ADMIN_URL` ele e ignorado. Em um servidor PostgreSQL dedicado e isolado de testes, a URL deve apontar para `127.0.0.1` e para o banco `postgres`, sem parametros, com um usuario que possa criar bancos. Nunca use dados de producao.
+
+O teste cria um banco temporario com nome aleatorio a partir de `template0`, executa migracoes em concorrencia, verifica repeticao e divergencia de hash e remove esse banco ao terminar. Uma interrupcao abrupta pode deixar o banco temporario para limpeza manual. Em `backend/`, configure a URL no ambiente e execute `node --test test/migrate.test.js`; nao registre credenciais no repositorio.
