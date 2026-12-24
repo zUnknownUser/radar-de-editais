@@ -77,4 +77,40 @@ class SyncEngineTest {
         try { engine.sync("u"); fail("Expected account change") } catch (_: IllegalStateException) {}
         assertTrue(store.rows.isEmpty())
     }
+    @Test fun failedWriteKeepsEditForRetry() = runBlocking {
+        val store = Memory(); val api = FakeApi().apply { rejectOnce = false }
+        store.edit("u", "favorites", "x", true)
+        api.onPut = { _, _ -> throw java.io.IOException("offline") }
+        val engine = SyncEngine(api, store, { _, _ -> "token" }, { it == "u" })
+        try { engine.sync("u"); fail("Expected network failure") } catch (_: java.io.IOException) {}
+        assertTrue(store.rows.getValue(Triple("u", "favorites", "x")).dirty)
+        assertTrue(api.rows.isEmpty())
+        api.onPut = null
+        assertEquals(SyncReport(0, 0), engine.sync("u"))
+        val local = store.rows.getValue(Triple("u", "favorites", "x"))
+        assertFalse(local.dirty)
+        assertEquals(1, local.version)
+        assertEquals(ServerValue("x", true, 1), api.rows["favorites" to "x"])
+    }
+    @Test fun lostWriteReplyConvergesOnRetry() = runBlocking {
+        val store = Memory(); val api = FakeApi().apply { rejectOnce = false }
+        store.edit("u", "favorites", "x", true)
+        api.onPut = { kind, sent ->
+            api.rows[kind to sent.id] = ServerValue(sent.id, sent.value, sent.version + 1)
+            throw java.io.IOException("reply lost")
+        }
+        val engine = SyncEngine(api, store, { _, _ -> "token" }, { it == "u" })
+        try { engine.sync("u"); fail("Expected lost reply") } catch (_: java.io.IOException) {}
+        val pending = store.rows.getValue(Triple("u", "favorites", "x"))
+        assertTrue(pending.dirty)
+        assertEquals(0, pending.version)
+        assertEquals(ServerValue("x", true, 1), api.rows["favorites" to "x"])
+        api.onPut = null
+        assertEquals(SyncReport(0, 0), engine.sync("u"))
+        val local = store.rows.getValue(Triple("u", "favorites", "x"))
+        assertFalse(local.dirty)
+        assertNull(local.conflict)
+        assertEquals(1, local.version)
+        assertEquals(ServerValue("x", true, 1), api.rows["favorites" to "x"])
+    }
 }
