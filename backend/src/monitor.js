@@ -19,10 +19,12 @@ async function complete(pool, source, sha, runId) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Lock first: evaluate expiry only after any lock wait.
+    await client.query('SELECT id FROM monitored_sources WHERE id=$1 FOR UPDATE', [source.id]);
     const updated = await client.query(`
-      UPDATE monitored_sources SET last_sha256=$3, last_checked_at=now(), consecutive_failures=0,
-      last_error=NULL, next_check_at=now()+interval_seconds*interval '1 second', lease_token=NULL, lease_until=NULL
-      WHERE id=$1 AND lease_token=$2 AND lease_until>now() AND enabled AND url=$4 AND allowed_host=$5 RETURNING id`,
+      UPDATE monitored_sources SET last_sha256=$3, last_checked_at=clock_timestamp(), consecutive_failures=0,
+      last_error=NULL, next_check_at=clock_timestamp()+interval_seconds*interval '1 second', lease_token=NULL, lease_until=NULL
+      WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND enabled AND url=$4 AND allowed_host=$5 RETURNING id`,
       [source.id, source.lease_token, sha, source.url, source.allowed_host]);
     if (!updated.rowCount) { await client.query('ROLLBACK'); return false; }
     if (runId) {
@@ -30,7 +32,7 @@ async function complete(pool, source, sha, runId) {
         INSERT INTO monitor_discoveries(source_id, sha256, run_id)
         SELECT s.id, $3, r.id FROM monitored_sources s JOIN ingestion_runs r ON r.url=s.url
         WHERE s.id=$1 AND r.id=$2 AND r.sha256=$3 AND r.status='complete'
-        ON CONFLICT(source_id, sha256) DO UPDATE SET last_seen_at=now() RETURNING id`,
+        ON CONFLICT(source_id, sha256) DO UPDATE SET last_seen_at=clock_timestamp() RETURNING id`,
         [source.id, runId, sha]);
       if (discovery.rowCount !== 1) throw new Error('MONITOR_RUN_MISMATCH');
     }
@@ -41,14 +43,23 @@ async function complete(pool, source, sha, runId) {
 }
 async function fail(pool, source, error) {
   const code = /^[A-Z][A-Z0-9_]{1,63}$/.test(error?.message || '') ? error.message : 'MONITOR_FAILED';
-  const result = await pool.query(`
-    UPDATE monitored_sources SET consecutive_failures=LEAST(100, consecutive_failures+1),
-      last_error=$3, next_check_at=now()+LEAST(86400, 300*power(2, LEAST(consecutive_failures,8)))*interval '1 second',
-      lease_token=NULL, lease_until=NULL
-    WHERE id=$1 AND lease_token=$2 AND lease_until>now() AND enabled AND url=$4 AND allowed_host=$5 RETURNING id`,
-    [source.id, source.lease_token, code, source.url, source.allowed_host]);
-  return { owned: result.rowCount === 1, code };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Lock first: evaluate expiry only after any lock wait.
+    await client.query('SELECT id FROM monitored_sources WHERE id=$1 FOR UPDATE', [source.id]);
+    const result = await client.query(`
+      UPDATE monitored_sources SET consecutive_failures=LEAST(100, consecutive_failures+1),
+        last_error=$3, next_check_at=clock_timestamp()+LEAST(86400, 300*power(2, LEAST(consecutive_failures,8)))*interval '1 second',
+        lease_token=NULL, lease_until=NULL
+      WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND enabled AND url=$4 AND allowed_host=$5 RETURNING id`,
+      [source.id, source.lease_token, code, source.url, source.allowed_host]);
+    await client.query('COMMIT');
+    return { owned: result.rowCount === 1, code };
+  } catch (err) { await client.query('ROLLBACK'); throw err; }
+  finally { client.release(); }
 }
+
 async function ownsLease(pool, source) {
   const result = await pool.query(
     `SELECT 1 FROM monitored_sources WHERE id=$1 AND lease_token=$2 AND lease_until>now()
