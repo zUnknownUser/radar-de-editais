@@ -1,6 +1,7 @@
 'use strict';
 const { Pool } = require('pg');
 const { initializeApp } = require('firebase-admin/app');
+const { firebaseOptions } = require('./firebase-config');
 const { getAuth } = require('firebase-admin/auth');
 const { repository } = require('./repository');
 const { createApp } = require('./app');
@@ -12,7 +13,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invali
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
 try {
 await pool.query('SELECT 1');
-const firebase = initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID });
+const firebase = initializeApp(firebaseOptions(process.env));
+  await firebase.options.credential.getAccessToken();
 const auth = getAuth(firebase);
 const app = createApp({ repo: repository(pool), verify: token => auth.verifyIdToken(token, true) });
 await app.listen({ host: process.env.HOST || '127.0.0.1', port });
