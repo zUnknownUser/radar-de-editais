@@ -45,3 +45,15 @@ O processo consulta itens vencidos, usa lease transacional e verifica SHA-256. Q
 As verificações de lease entre etapas reduzem trabalho obsoleto. A ingestão e a descoberta são finalizadas na mesma transação PostgreSQL: a fonte é bloqueada e o lease revalidado antes da conclusão; se já foi perdido, as gravações da ingestão são revertidas. Falhas de extração do monitor são reagendadas na fonte, sem criar ingestion_run de falha fora dessa proteção. O arquivo é gravado antes e fora da transação e pode permanecer sem descoberta após perda de lease ou falha; não há coleta implementada.
 
 Limites: não há renovação de lease longa, descoberta de novos endereços, suporte a redirects/login, interface editorial autenticada, alerta ao usuário, supervisão, backup ou restauração verificados. Arquivo e banco não são uma transação única. Não disponibilizar como serviço de produção antes de revisar privilégios, rede, fontes, políticas de acesso, armazenamento e observabilidade. A saída não substitui conferência editorial do PDF e das páginas.
+
+### Cadastro local de fontes (experimental)
+Com `DATABASE_URL` apontando para o banco isolado já migrado, use a CLI privilegiada abaixo. `example.org` é apenas um exemplo fictício, não uma fonte oficial:
+```sh
+node src/monitor-sources-cli.js register https://example.org/edital.pdf example.org 86400
+node src/monitor-sources-cli.js list
+node src/monitor-sources-cli.js enable UUID
+node src/monitor-sources-cli.js disable UUID
+```
+O cadastro exige HTTPS, host exato em minúsculas e intervalo inteiro de 300 a 604800 segundos; cria a fonte **desabilitada**. A URL é normalizada e não admite credenciais, consulta, fragmento, porta não padrão ou IP literal. Confira a URL retornada, a origem e a permissão de coleta antes de habilitar; a CLI não prova que a fonte é oficial. O worker ainda requer o host na lista `RADAR_MONITOR_HOSTS`.
+`enable` agenda para agora; `enable` e `disable` invalidam o lease sob lock, inclusive em chamadas repetidas. Se o worker estiver rodando, habilitar pode iniciar uma requisição. Desabilitar impede a conclusão posterior de um lease invalidado, mas não desfaz uma conclusão anterior nem apaga arquivo já gravado. Troque URLs desabilitando a antiga e criando outra fonte, sem transferir histórico.
+A CLI não autentica operadores ou audita mudanças; restrinja acesso ao banco e não exponha como endpoint. Ainda é somente para testes: descoberta, revisão editorial, armazenamento, supervisão, backups e outras limitações acima continuam pendentes antes de produção.
