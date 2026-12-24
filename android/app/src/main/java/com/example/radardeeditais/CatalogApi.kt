@@ -54,7 +54,7 @@ class CatalogApi(base: String, allowEmulatorHttp: Boolean = false) {
         val canonical = UUID.fromString(id).toString()
         return parse(get("/v1/opportunities/$canonical"), true)
     }
-    private fun parse(obj: JSONObject, details: Boolean): Opportunity {
+    internal fun parse(obj: JSONObject, details: Boolean): Opportunity {
         val id = UUID.fromString(obj.getString("id")).toString()
         val source = obj.getJSONObject("source")
         val sourceUrl = source.getString("url")
