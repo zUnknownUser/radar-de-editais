@@ -6,9 +6,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Pool } = require('pg');
 const { repository } = require('../src/repository');
+const { createApp } = require('../src/app');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
-test('competing versioned state writes isolate users', { skip: db !== local }, async () => {
+test('versioned writes contend and HTTP scopes mock identities', { skip: db !== local }, async () => {
   const schema = `state_test_${randomUUID().replaceAll('-', '')}`;
   const admin = new Pool({ connectionString: db });
   let pool, created = false;
@@ -73,6 +74,42 @@ test('competing versioned state writes isolate users', { skip: db !== local }, a
       assert.equal(a[0].value, updatedRow.value);
       assert.equal(b[0].version, 1);
       assert.equal(b[0].value, true);
+    }
+    const verify = async token => {
+      if (token === 'a') return { uid: 'http-a' };
+      if (token === 'b') return { uid: 'http-b' };
+      throw new Error('mock invalid token');
+    };
+    const app = createApp({ repo, verify });
+    try {
+      const url = `/v1/me/favorites/${opp}`;
+      const headersA = { authorization: 'Bearer a' }, headersB = { authorization: 'Bearer b' };
+      let r = await app.inject({ method: 'PUT', url, headers: headersA, payload: { value: true, expectedVersion: 0 } });
+      assert.equal(r.statusCode, 200);
+      assert.equal(r.headers['cache-control'], 'no-store');
+      assert.equal(r.json().version, 1);
+      r = await app.inject({ method: 'PUT', url, headers: headersB, payload: { value: false, expectedVersion: 0 } });
+      assert.equal(r.statusCode, 200);
+      r = await app.inject({ method: 'PUT', url, headers: headersA, payload: { value: false, expectedVersion: 0 } });
+      assert.equal(r.statusCode, 409);
+      assert.equal(r.headers['cache-control'], 'no-store');
+      assert.equal(r.json().current.version, 1);
+      assert.equal(r.json().current.value, true);
+      r = await app.inject({ method: 'PUT', url, headers: headersA, payload: { value: false, expectedVersion: 1, uid: 'http-b' } });
+      assert.equal(r.statusCode, 400);
+      for (const [headers, expected] of [[headersA, true], [headersB, false]]) {
+        r = await app.inject({ method: 'GET', url: '/v1/me/favorites', headers });
+        assert.equal(r.statusCode, 200);
+        assert.equal(r.headers['cache-control'], 'no-store');
+        assert.equal(r.json().items.length, 1);
+        assert.equal(r.json().items[0].value, expected);
+        assert.equal(r.json().items[0].version, 1);
+      }
+      r = await app.inject({ method: 'GET', url: '/v1/me/favorites', headers: { authorization: 'Bearer invalid' } });
+      assert.equal(r.statusCode, 401);
+      assert.equal(r.headers['cache-control'], 'no-store');
+    } finally {
+      await app.close();
     }
   } finally {
     if (pool) await pool.end();
