@@ -75,4 +75,12 @@ Esses comandos não alteram estado, não estruturam, revisam, publicam ou alerta
 
 A migração 007 e `monitor-review.js` registram transições de `pending` para `reviewed` ou `dismissed`, e reabertura para `pending`, com ator, motivo, hash e chave de pedido. A linha da descoberta é bloqueada; estado e hash esperados são conferidos antes de gravar estado e evento na mesma transação. Repetir a mesma chave com os mesmos dados retorna o evento original e o estado atual; reutilizá-la com dados diferentes conflita. `reviewed` aqui é triagem de descoberta, não revisão editorial nem publicação.
 
-A função não autentica quem fornece o ator e nenhuma rota ou CLI de escrita a expõe. SQL direto pode contornar a trilha; ela não é auditoria protegida contra alteração. Antes de uso real faltam autenticação, autorização de papéis, restrições de banco e trilha protegida. Não registrar dados sensíveis no motivo. Esta migração ainda não foi aplicada ao Railway.
+A função não autentica quem fornece o ator e o servidor padrão não a expõe. SQL direto pode contornar a trilha; ela não é auditoria protegida contra alteração. Antes de uso real faltam autenticação, autorização de papéis, restrições de banco e trilha protegida. Não registrar dados sensíveis no motivo. Esta migração ainda não foi aplicada ao Railway.
+
+### Rota de triagem (protótipo local, desativado)
+
+O módulo `monitor-review-routes.js` pode ser registrado apenas por injeção explícita de um store em `createApp`; `server.js` não o registra e não existe flag de ativação. Não habilitar no Railway ou em produção. Os testes usam verificador simulado e banco isolado; não comprovam autenticação Firebase real.
+
+O contrato exige verificador confiável de Firebase ID token com checagem de revogação, claim booleano próprio `radar_monitor_reviewer: true` e UID como ator; corpo não fornece ator. Listagem, detalhes e página são limitados; triagem exige ID de pedido, estado anterior, destino, hash e motivo. Respostas usam `no-store`; conflitos retornam 409. A triagem não publica nem substitui revisão editorial.
+
+Antes de uso real faltam definição e concessão controlada de papéis, revogação operacional de sessões e claims, teste com identidade real, acesso de rede, limites de abuso, privilégios SQL mínimos e trilha protegida. Remover um claim não invalida por si só tokens já emitidos; planejar revogação de sessões. SQL direto pode contornar a trilha. Não registrar informação sensível no motivo.

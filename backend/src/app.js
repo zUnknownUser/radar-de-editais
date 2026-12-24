@@ -1,11 +1,12 @@
 'use strict';
 const Fastify = require('fastify');
+const { registerMonitorReviewRoutes } = require('./monitor-review-routes');
 const uuid = { type: 'string', pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' };
 const page = { type: 'object', additionalProperties: false, properties: { limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, offset: { type: 'integer', minimum: 0, maximum: 10000, default: 0 } } };
 const kind = { type: 'string', enum: ['favorites', 'progress'] };
 const params = { type: 'object', additionalProperties: false, required: ['kind', 'id'], properties: { kind, id: uuid } };
 const body = { type: 'object', additionalProperties: false, required: ['value', 'expectedVersion'], properties: { value: { type: 'boolean' }, expectedVersion: { type: 'integer', minimum: 0, maximum: 2147483646 } } };
-function createApp({ repo, verify }) {
+function createApp({ repo, verify, monitorReviewStore = null }) {
 const app = Fastify({ logger: false, bodyLimit: 16384, ajv: { customOptions: { removeAdditional: false } } });
 app.setErrorHandler((err, req, reply) => {
 if (err.validation) return reply.code(400).send({ error: 'invalid_request' });
@@ -44,6 +45,7 @@ if (result.status === 'not_found') return reply.code(404).send({ error: 'not_fou
 if (result.status === 'conflict') return reply.code(409).send({ error: 'version_conflict', current: result.row });
 return result.row;
 });
+if (monitorReviewStore !== null) registerMonitorReviewRoutes(app, { verify, store: monitorReviewStore });
 return app;
 }
 module.exports = { createApp };
