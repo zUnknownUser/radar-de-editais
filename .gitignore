@@ -1,0 +1,19 @@
+.DS_Store
+.gradle/
+build/
+**/build/
+local.properties
+**/xcuserdata/
+
+# Local configuration and generated files
+.kotlin/
+*.bak
+*.next
+GoogleService-Info.plist
+google-services.json
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.keystore

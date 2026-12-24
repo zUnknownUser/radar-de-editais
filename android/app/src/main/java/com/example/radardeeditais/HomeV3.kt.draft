@@ -1,0 +1,168 @@
+package com.example.radardeeditais
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val Ink3 = Color(0xFF172038)
+private val Blue3 = Color(0xFF126BEB)
+private val Purple3 = Color(0xFF5541D9)
+private val Lime3 = Color(0xFFCFF65C)
+private val Paper3 = Color(0xFFF4F5F1)
+private val Gray3 = Color(0xFF667080)
+private val Stroke3 = Color(0xFF283349)
+
+@Composable
+fun HomeV3(entries: List<Opportunity>, focus: Opportunity?, favorites: Set<String>, done: Set<String>, query: String, onQuery: (String) -> Unit, favoritesOnly: Boolean, onFilter: () -> Unit, onOpen: (String) -> Unit, onFavorite: (String) -> Unit, modifier: Modifier = Modifier) {
+    LazyColumn(modifier.fillMaxSize().background(Paper3), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { RadarHeader() }
+        item { SearchModule(query, onQuery) }
+        if (focus != null) item { FocusModule(focus, done, onOpen) }
+        item { ExploreHeader(favoritesOnly, onFilter) }
+        if (entries.isEmpty()) item { EmptyModule() }
+        items(entries, key = { it.id }) { entry -> OpportunityModule(entry, entry.id in favorites, onOpen, onFavorite) }
+'        item { Text("Prévia com dados fictícios ' sem fonte oficial", color = Gray3, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
+@Composable
+private fun RadarHeader() {
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(Blue3), contentAlignment = Alignment.Center) { BrandMark(Modifier.size(24.dp)) }
+                Column {
+                    Text("radar", color = Ink3, fontSize = 19.sp, lineHeight = 19.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.6).sp)
+                    Text("DE EDITAIS", color = Gray3, fontSize = 8.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                }
+            }
+            Text("PRÉVIA", color = Purple3, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp, modifier = Modifier.clip(CircleShape).background(Color(0xFFEAE7FF)).padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Seu próximo passo.", color = Ink3, fontSize = 29.sp, lineHeight = 33.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
+            Text("Encontre seu foco e acompanhe o estudo.", color = Gray3, fontSize = 14.sp, lineHeight = 20.sp)
+        }
+    }
+}
+
+@Composable
+private fun BrandMark(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val center = Offset(size.width * .5f, size.height * .5f)
+        drawCircle(Color.White.copy(alpha = .55f), radius = size.minDimension * .43f, center = center, style = Stroke(1.3.dp.toPx()))
+        drawCircle(Color.White.copy(alpha = .8f), radius = size.minDimension * .27f, center = center, style = Stroke(1.3.dp.toPx()))
+        drawLine(Lime3, center, Offset(size.width * .82f, size.height * .18f), 2.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(Lime3, 2.4.dp.toPx(), Offset(size.width * .82f, size.height * .18f))
+        drawCircle(Color.White, 2.dp.toPx(), center)
+    }
+}
+
+@Composable
+private fun SearchModule(query: String, onQuery: (String) -> Unit) {
+    BasicTextField(value = query, onValueChange = onQuery, singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = Ink3, fontSize = 15.sp), cursorBrush = SolidColor(Blue3), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Buscar cargo, área ou órgão" }, decorationBox = { inner ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Stroke3, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Canvas(Modifier.size(19.dp)) {
+                drawCircle(Ink3, radius = size.width * .29f, center = Offset(size.width * .4f, size.height * .4f), style = Stroke(1.8.dp.toPx()))
+                drawLine(Ink3, Offset(size.width * .62f, size.height * .62f), Offset(size.width * .86f, size.height * .86f), 1.8.dp.toPx(), cap = StrokeCap.Round)
+            }
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("Buscar cargo, área ou órgão", color = Gray3, fontSize = 15.sp)
+                inner()
+            }
+        }
+    })
+}
+
+
+@Composable
+private fun FocusModule(entry: Opportunity, done: Set<String>, onOpen: (String) -> Unit) {
+    val topics = entry.sections.flatMap { it.topics }
+    val completed = topics.count { it.id in done }
+    val fraction = if (topics.isEmpty()) 0f else completed.toFloat() / topics.size
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Seu foco", color = Ink3, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp)
+            Text("01 / ESTUDO", color = Gray3, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        }
+        Box(Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp)) {
+            Box(Modifier.matchParentSize().offset(x = 4.dp, y = 4.dp).clip(RoundedCornerShape(20.dp)).background(Ink3))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Blue3).border(1.dp, Ink3, RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("UM PASSO DE CADA VEZ", color = Lime3, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                        Text("Continue de onde\nvocê parou.", color = Color.White, fontSize = 21.sp, lineHeight = 23.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp)
+                    }
+                    FocusArt(Modifier.size(76.dp))
+                }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).border(1.dp, Ink3, RoundedCornerShape(14.dp))) {
+                    Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("EXEMPLO EM FOCO", color = Purple3, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.7.sp, fontSize = 10.sp)
+                            Text("$completed / ${topics.size}", color = Ink3, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Text(entry.title, color = Ink3, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = Purple3, trackColor = Color(0xFFE5E8EE))
+                        Text("$completed de ${topics.size} tópicos estudados", color = Gray3, fontSize = 12.sp)
+                    }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Lime3).clickable { onOpen(entry.id) }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (completed > 0) "Continuar estudo" else "Conhecer exemplo", color = Ink3, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("↗", color = Ink3, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusArt(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawCircle(Color.White.copy(alpha = .2f), radius = w * .45f, center = Offset(w * .5f, h * .5f), style = Stroke(1.dp.toPx()))
+        rotate(-10f, Offset(w * .48f, h * .5f)) {
+            drawRoundRect(Ink3, Offset(w * .19f, h * .14f), Size(w * .55f, h * .68f), CornerRadius(w * .08f))
+            drawRoundRect(Color.White, Offset(w * .15f, h * .10f), Size(w * .55f, h * .68f), CornerRadius(w * .08f))
+            drawRoundRect(Ink3, Offset(w * .15f, h * .10f), Size(w * .55f, h * .68f), CornerRadius(w * .08f), style = Stroke(1.1.dp.toPx()))
+            drawRoundRect(Lime3, Offset(w * .23f, h * .20f), Size(w * .18f, h * .08f), CornerRadius(w * .03f))
+            for (y in listOf(.38f, .49f, .60f)) {
+                drawCircle(Purple3, w * .025f, Offset(w * .25f, h * y))
+                drawLine(Color(0xFFADB7C7), Offset(w * .32f, h * y), Offset(w * .59f, h * y), 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+        }
+        val radar = Offset(w * .71f, h * .67f)
+        drawCircle(Ink3, w * .25f, radar + Offset(w * .02f, h * .03f))
+        drawCircle(Purple3, w * .25f, radar)
+        drawCircle(Color.White, w * .25f, radar, style = Stroke(1.1.dp.toPx()))
+        drawCircle(Color.White.copy(alpha = .55f), w * .16f, radar, style = Stroke(1.dp.toPx()))
+        drawLine(Lime3, radar, Offset(w * .84f, h * .53f), 2.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(Lime3, w * .045f, Offset(w * .84f, h * .53f))
+        drawCircle(Color.White, w * .03f, radar)
+        drawCircle(Lime3, w * .04f, Offset(w * .87f, h * .19f))
+    }
+}

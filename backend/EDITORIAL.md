@@ -1,0 +1,30 @@
+# Pipeline editorial local (em construção)
+
+A ingestão recebe um PDF local e sua URL HTTPS de origem. Ela extrai páginas e grava uma execução por URL, SHA-256 e versão do extrator; não cria nem publica editais. No modo local, confirme manualmente que o arquivo corresponde à URL oficial. Há também aquisição HTTPS restrita, descrita abaixo. O original é arquivado por SHA-256 antes da extração, sem sobrescrever e com verificação de conteúdo. Use um diretório confiável em volume durável e faça backup; o arquivo pode permanecer mesmo se a ingestão falhar. O arquivo e o banco não formam uma transação única, e o hash não prova a origem. Extração pode estar incompleta; páginas vazias são sinalizadas.
+
+```sh
+DATABASE_URL=... RADAR_PDF_ARCHIVE=/caminho/duravel node src/ingest-cli.js 'https://origem.exemplo/edital.pdf' arquivo.pdf
+```
+
+Com o ID da execução completa, prepare um JSON estruturado manualmente. Páginas são números do PDF, começando em 1. Exemplo fictício:
+
+```json
+{"title":"Exemplo","organization":"gão fictício","area":"Teste","sourcePage":1,"sections":[{"title":"Disciplina","topics":[{"title":"Tópico","pageStart":1,"pageEnd":2}]}]}
+```
+
+`DATABASE_URL=... node src/editorial-cli.js import RUN_ID CHAVE arquivo.json` cria apenas um rascunho. A mesma chave na mesma execução com o mesmo conteúdo retorna o ID; outro conteúdo causa conflito, sem sobrescrever. Concorre de forma transacional.
+
+`DATABASE_URL=... node src/editorial-cli.js inspect ID` mostra origem, hash do PDF, data, seções, referências e texto extraído das páginas, além do digest do retrato. Compare com o PDF original, inclusive páginas vazias e erros de extração. O digest não comprova que o conteúdo é correto.
+
+Após validação humana, `DATABASE_URL=... node src/editorial-cli.js review ID ATOR DIGEST` revisa aquele retrato. Alterações invalidam o digest. Depois, em passo distinto, `DATABASE_URL=... node src/editorial-cli.js publish ID ATOR DIGEST` publica somente o conteúdo revisado. `draft ID STATUS ATOR DIGEST` retira a publicação ou revisão antes de editar. As transições CLI gravam ator, estado e digest; não há publicação automática.
+
+Limitações: somente ferramenta local privilegiada, sem autenticação ou interface editorial remota. O ator é informado pelo operador e não é identidade verificada. A auditoria/digest são garantidos pelo fluxo CLI, não por acesso SQL direto. Antes de produção, separar privilégios de banco, autenticar e autorizar editores, proteger a trilha de auditoria, manter PDF original/versionamento, backups e validar coleta real. Não usar como garantia de segurança em produção.
+
+## Aquisição HTTPS restrita (operador)
+`DATABASE_URL=... RADAR_PDF_ARCHIVE=/caminho/duravel RADAR_SOURCE_HOST=origem.exemplo node src/acquire-cli.js 'https://origem.exemplo/edital.pdf'`
+
+O operador fornece a URL direta e o hostname exato permitido. Exige HTTPS na porta padrão, sem credenciais, consulta ou fragmento; não segue redirecionamentos. Resolve IPv4, rejeita endereços não públicos, fixa o endereço resolvido na conexão TLS e verifica o certificado normalmente. Aceita resposta 200 não comprimida com assinatura PDF, até 20 MiB, com limites de tempo. Arquiva por SHA-256 e executa a extração idempotente; não estrutura nem publica edital algum. URL e hash não provam que a fonte seja oficial ou que o PDF seja correto: conferir fonte e conteúdo antes da revisão.
+
+Não há descoberta, monitoramento, agendamento, política de retries, autenticação editorial ou suporte a sites que exigem parâmetros, redirecionamentos ou login. Falhas não são ignoradas; arquivo arquivado pode permanecer se o processamento do banco falhar. Não disponibilizar esta CLI como endpoint público; a lista de fontes, privilégios, rede, armazenamento durável, backups e auditoria precisam ser tratados antes de produção.
+
+Validação local: teste de transporte simulado, CLI com PDF sintético e PostgreSQL efêmero, e leitura HTTPS do PDF de demonstração público da W3C (não é um edital). Ainda não houve coleta ou revisão de edital real.

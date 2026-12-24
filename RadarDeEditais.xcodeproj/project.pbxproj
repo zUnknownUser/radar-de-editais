@@ -6,6 +6,12 @@
 	objectVersion = 90;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A0F3F88D30DC95EA00D0B7AE /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = A0F3F88C30DC95EA00D0B7AE /* FirebaseAuth */; };
+		A0F3F88F30DC95EA00D0B7AE /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = A0F3F88E30DC95EA00D0B7AE /* FirebaseCore */; };
+		A0F3F89230DC95FF00D0B7AE /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = A0F3F89130DC95FF00D0B7AE /* GoogleSignIn */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* RadarDeEditais.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RadarDeEditais.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -22,6 +28,9 @@
 		000000000000000130000000 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				A0F3F88F30DC95EA00D0B7AE /* FirebaseCore in Frameworks */,
+				A0F3F88D30DC95EA00D0B7AE /* FirebaseAuth in Frameworks */,
+				A0F3F89230DC95FF00D0B7AE /* GoogleSignIn in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -60,6 +69,11 @@
 				000000000000000000000010 /* RadarDeEditais */,
 			);
 			name = RadarDeEditais;
+			packageProductDependencies = (
+				A0F3F88C30DC95EA00D0B7AE /* FirebaseAuth */,
+				A0F3F88E30DC95EA00D0B7AE /* FirebaseCore */,
+				A0F3F89130DC95FF00D0B7AE /* GoogleSignIn */,
+			);
 			productName = MyApp;
 			productReference = 000000000000000000000120 /* RadarDeEditais.app */;
 			productType = "com.apple.product-type.application";
@@ -88,6 +102,10 @@
 			);
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A0F3F88B30DC95EA00D0B7AE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+				A0F3F89030DC95FF00D0B7AE /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
 			projectDirPath = "";
@@ -257,6 +275,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -272,6 +291,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "devplaceholder.$(PROJECT_UNIQUE_VALUE:identifier).$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				RADAR_API_URL = "";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -295,6 +315,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -310,6 +331,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "devplaceholder.$(PROJECT_UNIQUE_VALUE:identifier).$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				RADAR_API_URL = "";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -343,6 +365,43 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A0F3F88B30DC95EA00D0B7AE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.3.0;
+			};
+		};
+		A0F3F89030DC95FF00D0B7AE /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 10.1.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A0F3F88C30DC95EA00D0B7AE /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A0F3F88B30DC95EA00D0B7AE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		A0F3F88E30DC95EA00D0B7AE /* FirebaseCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A0F3F88B30DC95EA00D0B7AE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseCore;
+		};
+		A0F3F89130DC95FF00D0B7AE /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A0F3F89030DC95FF00D0B7AE /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 000000000000000000000000 /* Project object */;
 }

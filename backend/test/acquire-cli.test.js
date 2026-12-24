@@ -1,0 +1,53 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID, createHash } = require('node:crypto');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { Pool } = require('pg');
+const { PDFDocument } = require('pdf-lib');
+const run = promisify(execFile);
+const db = process.env.TEST_DATABASE_URL;
+const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
+test('acquisition CLI composes bounded transport, archive and idempotent ingestion', { skip: db !== local }, async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'radar-acquire-test-'));
+  const pool = new Pool({ connectionString: db });
+  const url = 'https://example.org/acquire-' + randomUUID() + '.pdf';
+  const file = path.join(dir, 'input.pdf');
+  const archive = path.join(dir, 'archive');
+  const fixture = path.resolve('test/fixtures/acquire-transport.js');
+  const args = ['-r', fixture, 'src/acquire-cli.js', url];
+  const env = { ...process.env, DATABASE_URL: db, RADAR_PDF_ARCHIVE: archive, RADAR_SOURCE_HOST: 'example.org', RADAR_TEST_PDF: file };
+  try {
+    const doc = await PDFDocument.create();
+    doc.addPage().drawText('Documento ficticio');
+    doc.addPage().drawText('Segunda pagina');
+    const bytes = Buffer.from(await doc.save());
+    await fs.writeFile(file, bytes);
+    await assert.rejects(run(process.execPath, args, { env: { ...env, RADAR_TEST_STATUS: 'redirect' } }), /SOURCE_RESPONSE/);
+    let rows = await pool.query('SELECT count(*)::int AS n FROM ingestion_runs WHERE url=$1', [url]);
+    assert.equal(rows.rows[0].n, 0);
+    const first = JSON.parse((await run(process.execPath, args, { env })).stdout);
+    assert.equal(first.sha256, createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(first.archiveCreated, true);
+    assert.equal(first.reused, false);
+    assert.deepEqual(await fs.readFile(first.archiveFile), bytes);
+    const second = JSON.parse((await run(process.execPath, args, { env })).stdout);
+    assert.equal(second.archiveCreated, false);
+    assert.equal(second.reused, true);
+    assert.equal(second.runId, first.runId);
+    rows = await pool.query('SELECT count(*)::int AS n FROM ingested_pages WHERE run_id=$1', [first.runId]);
+    assert.equal(rows.rows[0].n, 2);
+    rows = await pool.query('SELECT count(*)::int AS n FROM ingestion_runs WHERE url=$1', [url]);
+    assert.equal(rows.rows[0].n, 1);
+  } finally {
+    await pool.query('DELETE FROM ingested_pages WHERE run_id IN (SELECT id FROM ingestion_runs WHERE url=$1)', [url]);
+    await pool.query('DELETE FROM ingestion_runs WHERE url=$1', [url]);
+    await pool.query('DELETE FROM source_documents WHERE url=$1', [url]);
+    await pool.end();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

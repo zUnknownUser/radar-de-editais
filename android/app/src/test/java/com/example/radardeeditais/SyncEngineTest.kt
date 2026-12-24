@@ -1,0 +1,80 @@
+package com.example.radardeeditais
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+class SyncEngineTest {
+    class Memory : StateStore {
+        val rows = mutableMapOf<Triple<String,String,String>, SyncEntry>()
+        override fun edit(uid: String, kind: String, id: String, value: Boolean) {
+            val k = Triple(uid,kind,id); rows[k] = SyncModel.edit(rows[k],id,value)
+        }
+        override fun pull(uid: String, kind: String, remote: ServerValue) {
+            val k = Triple(uid,kind,remote.id); rows[k] = SyncModel.pull(rows[k],remote)
+        }
+        override fun reply(uid: String, kind: String, sent: SyncEntry, remote: ServerValue, conflict: Boolean) {
+            val k = Triple(uid,kind,sent.id); rows[k] = SyncModel.reply(rows.getValue(k),sent,remote,conflict)
+        }
+        override fun resolve(uid: String, kind: String, id: String, useLocal: Boolean) {
+            val k = Triple(uid,kind,id); rows[k] = SyncModel.resolve(rows.getValue(k),useLocal)
+        }
+        override fun list(uid: String, kind: String) = rows.filterKeys { it.first == uid && it.second == kind }.values.toList()
+    }
+    class FakeApi : StateApi {
+        val rows = mutableMapOf<Pair<String,String>, ServerValue>()
+        var rejectOnce = true
+        var onPut: ((String, SyncEntry) -> Unit)? = null
+        var onPage: (() -> Unit)? = null
+        override suspend fun page(kind: String, offset: Int, token: String): StatePage {
+            if (rejectOnce) { rejectOnce = false; throw SyncHttp(401) }
+            val list = rows.filterKeys { it.first == kind }.values.sortedBy { it.id }
+            val items = list.drop(offset).take(1)
+            onPage?.invoke()
+            return StatePage(items, if (offset + items.size < list.size) offset + items.size else null)
+        }
+        override suspend fun put(kind: String, sent: SyncEntry, token: String): PutResult {
+            onPut?.invoke(kind, sent); onPut = null
+            val key = kind to sent.id
+            val old = rows[key]
+            if ((old?.version ?: 0) != sent.version) return PutResult(requireNotNull(old), true)
+            val value = ServerValue(sent.id, sent.value, sent.version + 1)
+            rows[key] = value
+            return PutResult(value, false)
+        }
+    }
+    @Test fun syncPaginatesRefreshesAndResolvesConflict() = runBlocking {
+        val store = Memory(); val api = FakeApi(); var refreshes = 0
+        api.rows["favorites" to "a"] = ServerValue("a", true, 2)
+        api.rows["favorites" to "b"] = ServerValue("b", false, 3)
+        store.edit("u", "favorites", "a", false)
+        store.edit("u", "favorites", "c", true)
+        store.edit("other", "favorites", "c", false)
+        val engine = SyncEngine(api, store, { _, refresh -> if (refresh) refreshes++; "token" }, { it == "u" })
+        val first = engine.sync("u")
+        assertEquals(1, refreshes); assertEquals(SyncReport(1, 1), first)
+        assertEquals(3, store.rows.getValue(Triple("u","favorites","b")).version)
+        assertEquals(1, store.rows.getValue(Triple("u","favorites","c")).version)
+        assertNotNull(store.rows.getValue(Triple("u","favorites","a")).conflict)
+        store.resolve("u", "favorites", "a", true)
+        assertEquals(SyncReport(0, 0), engine.sync("u"))
+        assertEquals(ServerValue("a", false, 3), api.rows["favorites" to "a"])
+        assertTrue(store.rows.getValue(Triple("other","favorites","c")).dirty)
+    }
+    @Test fun editDuringRequestSurvivesAndRetries() = runBlocking {
+        val store = Memory(); val api = FakeApi().apply { rejectOnce = false }
+        store.edit("u", "progress", "x", true)
+        api.onPut = { kind, sent -> store.edit("u", kind, sent.id, false) }
+        val engine = SyncEngine(api, store, { _, _ -> "token" }, { it == "u" })
+        assertEquals(SyncReport(1, 0), engine.sync("u"))
+        assertFalse(store.rows.getValue(Triple("u","progress","x")).value)
+        assertEquals(SyncReport(0, 0), engine.sync("u"))
+        assertEquals(ServerValue("x", false, 2), api.rows["progress" to "x"])
+    }
+    @Test fun accountChangePreventsApplyingReply() = runBlocking {
+        val store = Memory(); val api = FakeApi().apply { rejectOnce = false }
+        api.rows["favorites" to "a"] = ServerValue("a", true, 1)
+        var current = true; api.onPage = { current = false }
+        val engine = SyncEngine(api, store, { _, _ -> "token" }, { current })
+        try { engine.sync("u"); fail("Expected account change") } catch (_: IllegalStateException) {}
+        assertTrue(store.rows.isEmpty())
+    }
+}
