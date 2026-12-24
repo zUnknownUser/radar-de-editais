@@ -25,6 +25,19 @@ Limitações: somente ferramenta local privilegiada, sem autenticação ou inter
 
 O operador fornece a URL direta e o hostname exato permitido. Exige HTTPS na porta padrão, sem credenciais, consulta ou fragmento; não segue redirecionamentos. Resolve IPv4, rejeita endereços não públicos, fixa o endereço resolvido na conexão TLS e verifica o certificado normalmente. Aceita resposta 200 não comprimida com assinatura PDF, até 20 MiB, com limites de tempo. Arquiva por SHA-256 e executa a extração idempotente; não estrutura nem publica edital algum. URL e hash não provam que a fonte seja oficial ou que o PDF seja correto: conferir fonte e conteúdo antes da revisão.
 
-Não há descoberta, monitoramento, agendamento, política de retries, autenticação editorial ou suporte a sites que exigem parâmetros, redirecionamentos ou login. Falhas não são ignoradas; arquivo arquivado pode permanecer se o processamento do banco falhar. Não disponibilizar esta CLI como endpoint público; a lista de fontes, privilégios, rede, armazenamento durável, backups e auditoria precisam ser tratados antes de produção.
+Esta CLI não agenda nem implementa retries; ainda não há descoberta automática ou autenticação editorial ou suporte a sites que exigem parâmetros, redirecionamentos ou login. Falhas não são ignoradas; arquivo arquivado pode permanecer se o processamento do banco falhar. Não disponibilizar esta CLI como endpoint público; a lista de fontes, privilégios, rede, armazenamento durável, backups e auditoria precisam ser tratados antes de produção.
 
-Validação local: teste de transporte simulado, CLI com PDF sintético e PostgreSQL efêmero, e leitura HTTPS do PDF de demonstração público da W3C (não é um edital). Ainda não houve coleta ou revisão de edital real.
+Validação local: teste de transporte simulado, CLI com PDF sintético e PostgreSQL efêmero, e leitura HTTPS do PDF de demonstração público da W3C (não é um edital). Depois, houve simulação isolada e parcial de um edital real; não houve publicação externa.
+
+## Monitoramento experimental
+O worker verifica apenas URLs de PDF previamente cadastradas em `monitored_sources`; não descobre links novos nem prova que uma fonte é oficial. Cadastre e habilite fontes somente após conferência humana; a lista de hosts exatos no ambiente é uma segunda restrição.
+
+Com migrações aplicadas em banco isolado e diretório absoluto, gravável e durável para os PDFs:
+
+```sh
+DATABASE_URL=... RADAR_PDF_ARCHIVE=/caminho/duravel RADAR_MONITOR_HOSTS=origem.exemplo npm run monitor
+```
+
+O processo consulta itens vencidos, usa lease transacional e verifica SHA-256. Quando muda, arquiva e extrai; insere uma descoberta pendente de revisão, sem estruturar, publicar ou alertar. Sem mudança, não cria descoberta duplicada. Falhas por fonte são reagendadas com backoff; falhas de infraestrutura também são repetidas com limite. SIGTERM/SIGINT interrompe a espera e aguarda a operação em curso antes de fechar o pool.
+
+Limites: não há renovação de lease longa, descoberta de novos endereços, suporte a redirects/login, interface editorial autenticada, alerta ao usuário, supervisão, backup ou restauração verificados. Arquivo e banco não são uma transação única. Não disponibilizar como serviço de produção antes de revisar privilégios, rede, fontes, políticas de acesso, armazenamento e observabilidade. A saída não substitui conferência editorial do PDF e das páginas.
