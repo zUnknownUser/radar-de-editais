@@ -36,7 +36,7 @@ private val RadarInk = Color(0xFF181652)
 
 @Composable
 fun RadarMasthead(demo: Boolean) {
-    val locale = remember { Locale("pt", "BR") }
+    val locale = remember { Locale.forLanguageTag("pt-BR") }
     val today = remember { Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 12); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) } }
     var dayOffset by remember { mutableIntStateOf(0) }
     val haptic = LocalHapticFeedback.current
@@ -85,7 +85,7 @@ fun RadarMasthead(demo: Boolean) {
             Canvas(Modifier.fillMaxSize()) {
                 val arc = Path().apply {
                     moveTo(0f, size.height * .72f)
-                    quadraticBezierTo(size.width / 2f, -size.height * .18f, size.width, size.height * .72f)
+                    quadraticTo(size.width / 2f, -size.height * .18f, size.width, size.height * .72f)
                 }
                 drawPath(arc, Color.White.copy(alpha = .35f), style = Stroke(1.3.dp.toPx()))
             }
