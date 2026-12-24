@@ -35,7 +35,7 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     await assert.rejects(complete(pool, current, 'a'.repeat(64), randomUUID()), /MONITOR_RUN_MISMATCH/);
     assert.deepEqual((await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0], beforeMismatch);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM monitor_discoveries WHERE source_id=$1', [id])).rows[0].n, 0);
-    assert.deepEqual(await fail(pool, current, new Error('TEST_FAILURE')), { owned: true, code: 'TEST_FAILURE' });
+    assert.deepEqual(await fail(pool, current, new Error('SOURCE_RESPONSE')), { owned: true, code: 'SOURCE_RESPONSE' });
     let row = (await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0];
     assert.equal(row.consecutive_failures, 1);
     assert.ok(row.next_check_at > new Date());
@@ -176,12 +176,20 @@ test('monitor rolls back ingestion when lease is lost during persistence', { ski
     const failed = await runOne(failingPool, { allowedHosts: new Set(['example.org']), archiveDir: dir, fetch: async () => bytes });
     assert.equal(discoveryAttempted, true);
     assert.equal(failed.status, 'failed');
-    assert.equal(failed.error, 'TEST_DISCOVERY_FAILURE');
+    assert.equal(failed.error, 'MONITOR_FAILED');
     for (const table of ['source_documents', 'ingestion_runs', 'ingested_pages', 'monitor_discoveries']) {
       assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, 0, table);
     }
     const failedRow = (await pool.query('SELECT last_sha256, consecutive_failures FROM monitored_sources WHERE id=$1', [id])).rows[0];
     assert.deepEqual(failedRow, { last_sha256: null, consecutive_failures: 2 });
+for (const thrown of [new Error('SYNTHETIC_SECRET'), null, { get message() { throw new Error('PRIVATE'); } }]) {
+  await pool.query("UPDATE monitored_sources SET next_check_at=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+  const sanitized = await runOne(pool, { allowedHosts: new Set(['example.org']), archiveDir: dir, fetch: async () => { throw thrown; } });
+  assert.equal(sanitized.status, 'failed');
+  assert.equal(sanitized.error, 'MONITOR_FAILED');
+  assert.equal((await pool.query('SELECT last_error FROM monitored_sources WHERE id=$1', [id])).rows[0].last_error, 'MONITOR_FAILED');
+}
+
   } finally {
     await pool.end(); await admin.query(`DROP SCHEMA "${schema}" CASCADE`); await admin.end(); await fs.rm(dir, { recursive: true, force: true });
   }

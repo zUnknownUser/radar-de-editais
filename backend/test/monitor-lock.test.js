@@ -56,7 +56,7 @@ for (const kind of ['complete', 'fail', 'renew']) {
       locked = false;
       const result = await pending;
       if (kind === 'complete' || kind === 'renew') assert.equal(result, false);
-      else assert.deepEqual(result, { owned: false, code: 'TEST_FAILURE' });
+      else assert.deepEqual(result, { owned: false, code: 'MONITOR_FAILED' });
       const row = (await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0];
       assert.equal(row.lease_token, source.lease_token);
       assert.equal(row.last_sha256, null);

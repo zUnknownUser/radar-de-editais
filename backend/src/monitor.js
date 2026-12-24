@@ -65,8 +65,20 @@ async function complete(pool, source, sha, runId) {
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { client.release(); }
 }
+// Only known operational codes may reach the database or worker log.
+const SAFE_FAILURE_CODES = new Set([
+  'ARCHIVE_HASH_MISMATCH', 'ARCHIVE_MISMATCH', 'DNS_TIMEOUT', 'FETCH_TIMEOUT',
+  'INGESTION_CONFLICT', 'INVALID_ARCHIVE_DIR', 'INVALID_ARCHIVE_INPUT',
+  'MONITOR_HOST_DENIED', 'MONITOR_LEASE_LOST', 'MONITOR_RUN_MISMATCH', 'MONITOR_RUN_MISSING',
+  'NOT_PDF', 'PDF_PAGES', 'PDF_SIZE', 'PDF_TEXT_SIZE',
+  'SOURCE_ABORTED', 'SOURCE_ADDRESS', 'SOURCE_PAGE_COUNT_MISMATCH', 'SOURCE_RESPONSE', 'SOURCE_URL'
+]);
+function failureCode(error) {
+  try { const message = error?.message; return typeof message === 'string' && SAFE_FAILURE_CODES.has(message) ? message : 'MONITOR_FAILED'; }
+  catch (_) { return 'MONITOR_FAILED'; }
+}
 async function fail(pool, source, error) {
-  const code = /^[A-Z][A-Z0-9_]{1,63}$/.test(error?.message || '') ? error.message : 'MONITOR_FAILED';
+  const code = failureCode(error);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
