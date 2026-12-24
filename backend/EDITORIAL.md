@@ -70,3 +70,9 @@ node src/monitor-queue-cli.js page ID NUMERO
 ```
 `list` retorna até 50 descobertas pendentes em ordem de UUID e um `next_cursor` quando houver mais; repita desde o início para incluir novos itens que possam ordenar antes do cursor. `show` fornece IDs, URLs, hashes, versão do extrator e contagens do documento e das páginas extraídas. Compare a proveniência e confira o PDF arquivado; a extração não comprova a origem oficial nem substitui a leitura humana. `page` mostra somente o texto extraído de uma página, limitado a 16384 caracteres, com indicador `truncated`; consulte o PDF se faltar conteúdo.
 Esses comandos não alteram estado, não estruturam, revisam, publicam ou alertam. A CLI não autentica operadores nem impõe privilégios ao banco; use somente em ambiente isolado, sem expô-la como serviço. O fluxo de triagem auditada/autenticada continua pendente.
+
+### Persistência de triagem (experimental, interna)
+
+A migração 007 e `monitor-review.js` registram transições de `pending` para `reviewed` ou `dismissed`, e reabertura para `pending`, com ator, motivo, hash e chave de pedido. A linha da descoberta é bloqueada; estado e hash esperados são conferidos antes de gravar estado e evento na mesma transação. Repetir a mesma chave com os mesmos dados retorna o evento original e o estado atual; reutilizá-la com dados diferentes conflita. `reviewed` aqui é triagem de descoberta, não revisão editorial nem publicação.
+
+A função não autentica quem fornece o ator e nenhuma rota ou CLI de escrita a expõe. SQL direto pode contornar a trilha; ela não é auditoria protegida contra alteração. Antes de uso real faltam autenticação, autorização de papéis, restrições de banco e trilha protegida. Não registrar dados sensíveis no motivo. Esta migração ainda não foi aplicada ao Railway.
