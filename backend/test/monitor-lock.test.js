@@ -5,11 +5,11 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Pool } = require('pg');
-const { claim, complete, fail } = require('../src/monitor');
+const { claim, complete, fail, renew } = require('../src/monitor');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-for (const kind of ['complete', 'fail']) {
+for (const kind of ['complete', 'fail', 'renew']) {
   test(`${kind} rejects a lease that expires while waiting for a row lock`, { skip: db !== local, timeout: 15000 }, async () => {
     const suffix = randomUUID().replaceAll('-', '');
     const schema = `monitor_lock_${suffix}`;
@@ -27,12 +27,22 @@ for (const kind of ['complete', 'fail']) {
       const id = (await pool.query("INSERT INTO monitored_sources(url,allowed_host,enabled,interval_seconds) VALUES('https://example.org/test.pdf','example.org',true,300) RETURNING id")).rows[0].id;
       const source = await claim(pool);
       assert.equal(source.id, id);
+    if (kind === 'renew') {
+      await pool.query("UPDATE monitored_sources SET lease_until=clock_timestamp()+interval '1 second' WHERE id=$1", [id]);
+      assert.equal(await renew(pool, source), true);
+      assert.equal((await pool.query("SELECT lease_until > clock_timestamp()+interval '4 minutes' AS extended FROM monitored_sources WHERE id=$1", [id])).rows[0].extended, true);
+      assert.equal(await renew(pool, { ...source, lease_token: randomUUID() }), false);
+      await pool.query('UPDATE monitored_sources SET enabled=false WHERE id=$1', [id]);
+      assert.equal(await renew(pool, source), false);
+      await pool.query("UPDATE monitored_sources SET enabled=true, lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+      assert.equal(await renew(pool, source), false);
+    }
       await pool.query("UPDATE monitored_sources SET lease_until=clock_timestamp()+interval '2 seconds' WHERE id=$1", [id]);
       locker = await pool.connect();
       await locker.query('BEGIN');
       locked = true;
       await locker.query('SELECT id FROM monitored_sources WHERE id=$1 FOR UPDATE', [id]);
-      pending = kind === 'complete' ? complete(opPool, source, 'a'.repeat(64), null) : fail(opPool, source, new Error('TEST_FAILURE'));
+      pending = kind === 'complete' ? complete(opPool, source, 'a'.repeat(64), null) : kind === 'fail' ? fail(opPool, source, new Error('TEST_FAILURE')) : renew(opPool, source);
       const deadline = Date.now() + 1500;
       let blocked = false;
       while (Date.now() < deadline && !blocked) {
@@ -45,7 +55,7 @@ for (const kind of ['complete', 'fail']) {
       await locker.query('COMMIT');
       locked = false;
       const result = await pending;
-      if (kind === 'complete') assert.equal(result, false);
+      if (kind === 'complete' || kind === 'renew') assert.equal(result, false);
       else assert.deepEqual(result, { owned: false, code: 'TEST_FAILURE' });
       const row = (await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0];
       assert.equal(row.lease_token, source.lease_token);

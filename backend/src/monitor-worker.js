@@ -37,7 +37,7 @@ async function main() {
   const settings = config(process.env);
   if (!(await fs.stat(settings.archiveDir)).isDirectory()) throw new Error('MONITOR_ARCHIVE');
   await fs.access(settings.archiveDir, require('node:fs').constants.W_OK);
-  const pool = new Pool({ connectionString: settings.databaseUrl, max: 2 });
+  const pool = new Pool({ connectionString: settings.databaseUrl, max: 2, connectionTimeoutMillis: 5000 });
   pool.on('error', () => console.error('Monitor database connection error'));
   const controller = new AbortController();
   const stop = () => controller.abort();

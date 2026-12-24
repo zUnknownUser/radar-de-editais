@@ -3,6 +3,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { sourceUrl, fetchPdf } = require('./fetch');
 const { archivePdf } = require('./archive');
 const { ingestPdf } = require('./ingest');
+const { startHeartbeat } = require('./monitor-heartbeat');
 async function claim(pool) {
   const token = randomUUID();
   const result = await pool.query(`
@@ -15,6 +16,25 @@ async function claim(pool) {
     FROM due WHERE s.id=due.id RETURNING s.*`, [token]);
   return result.rows[0] || null;
 }
+// Never resurrect an expired or invalidated lease, even after a lock wait.
+async function renew(pool, source) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout = '3s'");
+    await client.query("SET LOCAL statement_timeout = '5s'");
+    await client.query('SELECT id FROM monitored_sources WHERE id=$1 FOR UPDATE', [source.id]);
+    const result = await client.query(`UPDATE monitored_sources
+      SET lease_until=clock_timestamp()+interval '5 minutes'
+      WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp()
+        AND enabled AND url=$3 AND allowed_host=$4 RETURNING id`,
+      [source.id, source.lease_token, source.url, source.allowed_host]);
+    await client.query(result.rowCount === 1 ? 'COMMIT' : 'ROLLBACK');
+    return result.rowCount === 1;
+  } catch (err) { await client.query('ROLLBACK'); throw err; }
+  finally { client.release(); }
+}
+
 async function completeInTransaction(client, source, sha, runId) {
   // Lock first: evaluate expiry only after any lock wait.
   await client.query('SELECT id FROM monitored_sources WHERE id=$1 FOR UPDATE', [source.id]);
@@ -75,16 +95,22 @@ async function ownsLease(pool, source) {
 async function runOne(pool, options) {
   const source = await claim(pool);
   if (!source) return { status: 'idle' };
+  const lost = () => ({ status: 'lost', sourceId: source.id });
+  const renewLease = () => (options.renewLease || renew)(pool, source);
+  const heartbeat = startHeartbeat(renewLease, options.heartbeatIntervalMs);
   try {
     if (!(options.allowedHosts instanceof Set) || !options.allowedHosts.has(source.allowed_host)) throw new Error('MONITOR_HOST_DENIED');
     const url = sourceUrl(source.url, source.allowed_host);
     const bytes = await (options.fetch || fetchPdf)(url.href, source.allowed_host);
-    if (!await ownsLease(pool, source)) return { status: 'lost', sourceId: source.id };
+    if (!heartbeat.isHealthy() || !await ownsLease(pool, source)) return lost();
     const sha = createHash('sha256').update(bytes).digest('hex');
     if (sha !== source.last_sha256) {
       const archived = await (options.archive || archivePdf)(options.archiveDir, bytes);
       if (archived.sha256 !== sha) throw new Error('ARCHIVE_HASH_MISMATCH');
-      if (!await ownsLease(pool, source)) return { status: 'lost', sourceId: source.id };
+      if (!heartbeat.isHealthy() || !await ownsLease(pool, source)) return lost();
+      // Stop before ingest takes a connection; never await renewal while holding its transaction.
+      if (!await heartbeat.stop()) return lost();
+      try { if (!await renewLease()) return lost(); } catch (_) { return lost(); }
       await ingestPdf(pool, url.href, bytes, {
         recordFailure: false,
         beforeCommit: async (client, run) => {
@@ -95,11 +121,13 @@ async function runOne(pool, options) {
       });
       return { status: 'changed', sourceId: source.id };
     }
+    if (!await heartbeat.stop()) return lost();
     const owned = await complete(pool, source, sha, null);
     return { status: owned ? 'unchanged' : 'lost', sourceId: source.id };
   } catch (error) {
+    if (!await heartbeat.stop()) return lost();
     const result = await fail(pool, source, error);
     return { status: result.owned ? 'failed' : 'lost', sourceId: source.id, error: result.code };
-  }
+  } finally { await heartbeat.stop(); }
 }
-module.exports = { claim, complete, fail, runOne };
+module.exports = { claim, complete, fail, renew, runOne };
