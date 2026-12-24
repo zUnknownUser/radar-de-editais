@@ -60,8 +60,27 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     row = (await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0];
     assert.equal(row.last_error, 'MONITOR_HOST_DENIED');
     await due();
-    const moved = await runOne(pool, { ...options, fetch: async () => { await pool.query('UPDATE monitored_sources SET url=$2 WHERE id=$1', [id, changedUrl]); return bytes; } });
+    bytes = await makePdf('Terceiro documento ficticio');
+    let archiveCalls = 0, ingestCalls = 0;
+    const moved = await runOne(pool, {
+      ...options,
+      fetch: async () => { await pool.query('UPDATE monitored_sources SET url=$2 WHERE id=$1', [id, changedUrl]); return bytes; },
+      archive: async () => { archiveCalls++; throw new Error('UNEXPECTED_ARCHIVE'); },
+      ingest: async () => { ingestCalls++; throw new Error('UNEXPECTED_INGEST'); },
+    });
     assert.equal(moved.status, 'lost');
+    assert.equal(archiveCalls, 0);
+    assert.equal(ingestCalls, 0);
+    await pool.query('UPDATE monitored_sources SET url=$2, lease_token=NULL, lease_until=NULL WHERE id=$1', [id, url]);
+    await due();
+    const expired = await runOne(pool, {
+      ...options,
+      archive: async () => { archiveCalls++; await pool.query("UPDATE monitored_sources SET lease_until=now()-interval '1 second' WHERE id=$1", [id]); return {}; },
+      ingest: async () => { ingestCalls++; throw new Error('UNEXPECTED_INGEST'); },
+    });
+    assert.equal(expired.status, 'lost');
+    assert.equal(archiveCalls, 1);
+    assert.equal(ingestCalls, 0);
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

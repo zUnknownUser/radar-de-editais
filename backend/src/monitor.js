@@ -49,6 +49,14 @@ async function fail(pool, source, error) {
     [source.id, source.lease_token, code, source.url, source.allowed_host]);
   return { owned: result.rowCount === 1, code };
 }
+async function ownsLease(pool, source) {
+  const result = await pool.query(
+    `SELECT 1 FROM monitored_sources WHERE id=$1 AND lease_token=$2 AND lease_until>now()
+      AND enabled AND url=$3 AND allowed_host=$4`,
+    [source.id, source.lease_token, source.url, source.allowed_host]);
+  return result.rowCount === 1;
+}
+
 async function runOne(pool, options) {
   const source = await claim(pool);
   if (!source) return { status: 'idle' };
@@ -56,10 +64,12 @@ async function runOne(pool, options) {
     if (!(options.allowedHosts instanceof Set) || !options.allowedHosts.has(source.allowed_host)) throw new Error('MONITOR_HOST_DENIED');
     const url = sourceUrl(source.url, source.allowed_host);
     const bytes = await (options.fetch || fetchPdf)(url.href, source.allowed_host);
+    if (!await ownsLease(pool, source)) return { status: 'lost', sourceId: source.id };
     const sha = createHash('sha256').update(bytes).digest('hex');
     let runId = null;
     if (sha !== source.last_sha256) {
       const archived = await (options.archive || archivePdf)(options.archiveDir, bytes);
+      if (!await ownsLease(pool, source)) return { status: 'lost', sourceId: source.id };
       const run = await (options.ingest || ingestPdf)(pool, url.href, bytes);
       if (run.sha256 !== sha || archived.sha256 !== sha) throw new Error('ARCHIVE_HASH_MISMATCH');
       runId = run.runId;
