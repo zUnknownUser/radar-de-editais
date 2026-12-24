@@ -3,6 +3,28 @@ import org.junit.Assert.*
 import org.junit.Test
 class SyncModelTest {
     private val id = "123"
+    @Test fun editingToMatchRemoteClearsTheConflictAndAdoptsItsVersion() {
+        val local = SyncModel.edit(null, id, true, "Edital A · Direito · Atos")
+        val conflict = SyncModel.reply(local, local, ServerValue(id, false, 5), true)
+        assertEquals(local.label, conflict.label)
+        val agreed = SyncModel.edit(conflict, id, false)
+        assertFalse(agreed.dirty)
+        assertFalse(agreed.value)
+        assertNull(agreed.conflict)
+        assertEquals(5, agreed.version)
+        assertEquals(2L, agreed.revision)
+    }
+    @Test fun newRemoteValueReconcilesWithoutAdoptingStaleVersions() {
+        val local = SyncModel.edit(null, id, true)
+        val conflict = SyncModel.reply(local, local, ServerValue(id, false, 5), true)
+        assertEquals(conflict, SyncModel.pull(conflict, ServerValue(id, true, 4)))
+        val revised = SyncModel.pull(conflict, ServerValue(id, false, 6))
+        assertEquals(6, revised.conflict?.version)
+        val agreed = SyncModel.pull(revised, ServerValue(id, true, 7))
+        assertEquals(7, agreed.version)
+        assertFalse(agreed.dirty)
+        assertNull(agreed.conflict)
+    }
     @Test fun localFirstAndPullPreservesPending() {
         val first = SyncModel.edit(null, id, true)
         assertTrue(first.dirty)

@@ -1,0 +1,141 @@
+import SwiftUI
+struct ContentView: View {
+    private let opportunities: [Opportunity]
+    @AppStorage("radar.favorites.v1") private var favorites = "[]"
+    @AppStorage("radar.completed.v1") private var completed = "[]"
+    @State private var query = ""
+    @State private var onlyFavorites = false
+    init(repository: any OpportunityRepository = DemoRepository()) { opportunities = repository.all() }
+    private var visible: [Opportunity] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let saved = StoredIDs.decode(favorites)
+        return opportunities.filter { item in
+            let matches = term.isEmpty || [item.title, item.organization, item.area].joined(separator: " ").localizedStandardContains(term)
+            return matches && (!onlyFavorites || saved.contains(item.id))
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    brand
+                    searchField
+                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !onlyFavorites, let focus = opportunities.first {
+                        NavigationLink(value: focus) { FocusCard(item: focus, completed: StoredIDs.decode(completed)) }.buttonStyle(.plain)
+                    }
+                    listHeading
+                    if visible.isEmpty { emptyState } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 12)], spacing: 12) {
+                            ForEach(visible) { item in
+                                NavigationLink(value: item) { OpportunityCard(item: item, isSaved: StoredIDs.decode(favorites).contains(item.id)) }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Text("Pr\u{00e9}via com dados fict\u{00ed}cios, sem fonte oficial.").font(.footnote).foregroundStyle(Palette.muted).padding(.top, 4)
+                }
+                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 32)
+                .frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
+            }
+            .background(Palette.canvas.ignoresSafeArea())
+            .navigationDestination(for: Opportunity.self) { item in DetailView(item: item, favorites: $favorites, completed: $completed) }
+            .modifier(RootNavigationStyle())
+        }
+        .tint(Palette.teal).preferredColorScheme(.light)
+    }
+    private var brand: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "scope").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 48, height: 48).background(Palette.teal, in: RoundedRectangle(cornerRadius: 15))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("RADAR DE EDITAIS").font(.caption2.weight(.black)).tracking(1.1).foregroundStyle(Palette.teal)
+                Text("Seu futuro em foco.").font(.headline.weight(.bold)).foregroundStyle(Palette.ink)
+            }
+            Spacer()
+            Text("PR\u{00c9}VIA").font(.caption2.weight(.bold)).tracking(0.7).foregroundStyle(Palette.teal)
+                .padding(.horizontal, 10).padding(.vertical, 7).background(Palette.mint, in: Capsule())
+        }
+    }
+    private var searchField: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").font(.headline).foregroundStyle(Palette.teal)
+            TextField("", text: $query, prompt: Text("Buscar cargo, \u{00e1}rea ou \u{00f3}rg\u{00e3}o").foregroundColor(Palette.muted))
+                .textFieldStyle(.plain).foregroundStyle(Palette.ink).accessibilityLabel("Buscar exemplos")
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(Palette.muted).accessibilityLabel("Limpar busca")
+            }
+        }
+        .padding(16).radarCard()
+    }
+    private var listHeading: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(onlyFavorites ? "Seus favoritos" : "Explore exemplos").font(.title3.weight(.bold)).foregroundStyle(Palette.ink)
+                Text(visible.count == 1 ? "1 exemplo fict\u{00ed}cio" : "\(visible.count) exemplos fict\u{00ed}cios").font(.caption).foregroundStyle(Palette.muted)
+            }
+            Spacer()
+            Button { onlyFavorites.toggle() } label: {
+                Label(onlyFavorites ? "Todos" : "Favoritos", systemImage: onlyFavorites ? "square.grid.2x2" : "bookmark")
+                    .font(.caption.weight(.bold)).padding(.horizontal, 13).padding(.vertical, 10)
+                    .foregroundStyle(Palette.teal).background(Palette.mint, in: Capsule())
+            }.buttonStyle(.plain)
+        }.padding(.top, 4)
+    }
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(Palette.teal)
+            Text("Nada por aqui ainda").font(.headline)
+            Text(onlyFavorites ? "Salve um exemplo para encontr\u{00e1}-lo aqui." : "Tente outro termo de busca.").font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity).padding(32).radarCard()
+    }
+}
+private struct FocusCard: View {
+    let item: Opportunity
+    let completed: Set<String>
+    private var done: Int { item.sections.flatMap(\.topics).filter { completed.contains($0.id) }.count }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("EM FOCO  \u{2022}  EXEMPLO").font(.caption2.weight(.bold)).tracking(1.1).foregroundStyle(Color.white.opacity(0.8))
+                    Text(item.title).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                    Text(item.organization).font(.subheadline).foregroundStyle(Color.white.opacity(0.8))
+                }
+                Spacer(minLength: 0)
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.12)).frame(width: 86, height: 86)
+                    RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.25)).frame(width: 50, height: 64).rotationEffect(.degrees(12)).offset(x: 8, y: 3)
+                    Image(systemName: "doc.text.fill").font(.system(size: 36)).foregroundStyle(.white).rotationEffect(.degrees(-8))
+                    Image(systemName: "sparkle").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.lime).offset(x: 38, y: -32)
+                }.accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Seu progresso").font(.caption.weight(.semibold))
+                    Spacer()
+                    Text("\(done) de \(item.topicCount) t\u{00f3}picos").font(.caption.weight(.bold))
+                }
+                HStack(spacing: 4) {
+                    ForEach(0..<6, id: \.self) { index in
+                        Capsule().fill(Double(index) < (Double(done) / Double(max(item.topicCount, 1))) * 6 ? Palette.lime : Color.white.opacity(0.25)).frame(height: 5)
+                    }
+                }.accessibilityHidden(true)
+            }
+            HStack(spacing: 7) {
+                Text("Ver exemplo").font(.caption.weight(.bold))
+                Image(systemName: "arrow.right").font(.caption.weight(.bold))
+            }.padding(.horizontal, 13).padding(.vertical, 9).foregroundStyle(Palette.ink).background(Palette.lime, in: Capsule())
+        }
+        .foregroundStyle(.white).padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [Color(red: 0.19, green: 0.29, blue: 0.85), Color(red: 0.38, green: 0.28, blue: 0.78)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+        .accessibilityElement(children: .combine)
+    }
+}
+private struct RootNavigationStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbar(.hidden, for: .navigationBar)
+        #else
+        content
+        #endif
+    }
+}

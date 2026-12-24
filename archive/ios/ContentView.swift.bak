@@ -1,0 +1,128 @@
+import SwiftUI
+
+struct ContentView: View {
+    private let opportunities: [Opportunity]
+    @AppStorage("radar.favorites.v1") private var favorites = "[]"
+    @AppStorage("radar.completed.v1") private var completed = "[]"
+    @State private var query = ""
+    @State private var onlyFavorites = false
+
+    init(repository: any OpportunityRepository = DemoRepository()) {
+        opportunities = repository.all()
+    }
+
+    private var visible: [Opportunity] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let saved = StoredIDs.decode(favorites)
+        return opportunities.filter { item in
+            let matches = term.isEmpty || [item.title, item.organization, item.area].joined(separator: " ").localizedStandardContains(term)
+            return matches && (!onlyFavorites || saved.contains(item.id))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    brand
+                    hero
+                    searchField
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(onlyFavorites ? "Seus favoritos" : "Explore exemplos").font(.title2.bold())
+                            Text(visible.count == 1 ? "1 exemplo fictício" : "\(visible.count) exemplos fictícios").font(.subheadline).foregroundStyle(Palette.muted)
+                        }
+                        Spacer()
+                        Button {
+                            onlyFavorites.toggle()
+                        } label: {
+                            Label(onlyFavorites ? "Todos" : "Favoritos", systemImage: onlyFavorites ? "square.grid.2x2" : "bookmark")
+                                .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 10)
+                                .background(.white, in: Capsule())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Palette.teal)
+                    }
+                    if visible.isEmpty {
+                        emptyState
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
+                            ForEach(visible) { item in
+                                NavigationLink(value: item) {
+                                    OpportunityCard(item: item, isSaved: StoredIDs.decode(favorites).contains(item.id))
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Text("Os dados desta prévia não são oficiais. Fontes verificadas serão integradas em uma etapa futura.")
+                        .font(.footnote).foregroundStyle(Palette.muted).padding(.bottom, 8)
+                }
+                .foregroundStyle(Palette.ink)
+                .frame(maxWidth: 980, alignment: .leading)
+                .padding(.horizontal, 24).padding(.vertical, 28)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Palette.canvas.ignoresSafeArea())
+            .navigationTitle("Radar")
+            .navigationDestination(for: Opportunity.self) { item in
+                DetailView(item: item, favorites: $favorites, completed: $completed)
+            }
+        }
+        .tint(Palette.teal).preferredColorScheme(.light)
+    }
+
+    private var brand: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "scope").font(.title3.bold()).foregroundStyle(.white)
+                .frame(width: 44, height: 44).background(Palette.teal, in: RoundedRectangle(cornerRadius: 14))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Radar de Editais").font(.headline)
+                Text("Seu caminho, mais claro").font(.caption).foregroundStyle(Palette.muted)
+            }
+            Spacer()
+            Text("PRÉVIA").font(.caption2.bold()).tracking(1).foregroundStyle(Palette.teal)
+                .padding(.horizontal, 12).padding(.vertical, 7).background(Palette.mint, in: Capsule())
+        }
+    }
+
+    private var hero: some View {
+        ZStack(alignment: .trailing) {
+            LinearGradient(colors: [Palette.ink, Palette.teal], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: "scope").font(.system(size: 180, weight: .ultraLight))
+                .foregroundStyle(.white.opacity(0.10)).padding(.trailing, 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 14) {
+                Text("SEU PRÓXIMO PASSO").font(.caption.bold()).tracking(1.5).foregroundStyle(Palette.mint)
+                Text("Seu estudo,\ncom dire\u{00e7}ão.").font(.system(.largeTitle, design: .rounded).weight(.bold))
+                Text("Explore oportunidades e organize o conteúdo em um só lugar.")
+                    .font(.body).foregroundStyle(.white.opacity(0.8)).frame(maxWidth: 420, alignment: .leading)
+                Label("Prévia com dados fictícios", systemImage: "sparkles")
+                    .font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.white.opacity(0.14), in: Capsule())
+            }
+            .foregroundStyle(.white).padding(28).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Palette.teal)
+            TextField("", text: $query, prompt: Text("Buscar cargo, área ou órgão").foregroundColor(Palette.muted)).textFieldStyle(.plain).foregroundStyle(Palette.ink)
+                .accessibilityLabel("Buscar exemplos")
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(Palette.muted).accessibilityLabel("Limpar busca")
+            }
+        }
+        .padding(17).radarCard()
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(Palette.teal)
+            Text("Nada por aqui ainda").font(.headline)
+            Text(onlyFavorites ? "Salve um exemplo para encontrá-lo aqui." : "Tente outro termo de busca.")
+                .font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity).padding(32).radarCard()
+    }
+}

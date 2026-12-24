@@ -1,6 +1,8 @@
 package com.example.radardeeditais
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONException
@@ -11,7 +13,43 @@ class CatalogApiTest {
     private val id = "11111111-1111-4111-8111-111111111111"
     private val sectionId = "22222222-2222-4222-8222-222222222222"
     private val topicId = "33333333-3333-4333-8333-333333333333"
-    private val api = CatalogApi("https://example.invalid")
+    private fun catalog(base: String, allowEmulatorHttp: Boolean = false) =
+        CatalogApi(base, allowEmulatorHttp) { error("Unexpected network request") }
+
+    private val api = catalog("https://example.invalid")
+
+    @Test fun sessionIsReportedOnlyAfterTwoUnauthorizedResponses() = runBlocking {
+        var alerts = 0
+        val client = CatalogApi("https://example.invalid", onUnauthorized = { alerts++ }) { error("No network") }
+        val attempts = mutableListOf<Boolean>()
+        val response = JSONObject()
+        assertSame(response, client.authorized { refresh ->
+            attempts.add(refresh)
+            if (refresh) response else null
+        })
+        assertEquals(listOf(false, true), attempts)
+        assertEquals(0, alerts)
+        try {
+            client.authorized { refresh -> if (refresh) throw java.io.IOException("offline") else null }
+            fail("Expected a temporary connection failure")
+        } catch (_: java.io.IOException) {}
+        launch {
+            client.authorized { refresh ->
+                if (refresh) cancel()
+                null
+            }
+        }.join()
+        assertEquals(0, alerts)
+        attempts.clear()
+        try {
+            client.authorized { refresh -> attempts.add(refresh); null }
+            fail("Expected a rejected token")
+        } catch (e: SyncHttp) {
+            assertEquals(401, e.status)
+        }
+        assertEquals(listOf(false, true), attempts)
+        assertEquals(1, alerts)
+    }
 
     private fun record(): JSONObject = JSONObject()
         .put("id", id).put("title", "Edital sintético")
@@ -23,15 +61,15 @@ class CatalogApiTest {
                 .put("page_start", 4).put("page_end", 5)))))
 
     @Test fun validOriginsAndEmulatorException() {
-        CatalogApi("https://example.org")
-        CatalogApi("https://example.org/")
-        CatalogApi("http://10.0.2.2:3000", allowEmulatorHttp = true)
+        catalog("https://example.org")
+        catalog("https://example.org/")
+        catalog("http://10.0.2.2:3000", allowEmulatorHttp = true)
         listOf("http://example.org", "http://10.0.2.2:3000", "https://user@example.org",
             "https://example.org/path", "https://example.org?x=1", "https://example.org#part",
             "https:///missing-host").forEach { base ->
-            assertThrows(IllegalArgumentException::class.java) { CatalogApi(base) }
+            assertThrows(IllegalArgumentException::class.java) { catalog(base) }
         }
-        assertThrows(IllegalArgumentException::class.java) { CatalogApi("http://example.org", allowEmulatorHttp = true) }
+        assertThrows(IllegalArgumentException::class.java) { catalog("http://example.org", allowEmulatorHttp = true) }
     }
 
     @Test fun preflightRejectsInvalidArgumentsBeforeNetwork() {
@@ -56,6 +94,26 @@ class CatalogApiTest {
         assertEquals(topicId, topic.id)
         assertEquals(4, topic.pageStart)
         assertEquals(5, topic.pageEnd)
+    }
+
+    @Test fun optionalRegistrationIsParsedForListAndDetailWithoutInventingMissingDates() {
+        val json = record().put("board", "FUB").put("uf", "BR")
+            .put("registrationStart", "2027-04-05").put("registrationEnd", "2027-05-12")
+            .put("registrationStatus", "open")
+        for (details in listOf(true, false)) {
+            val item = api.parse(json, details)
+            assertEquals("FUB", item.board)
+            assertEquals("BR", item.uf)
+            assertEquals("2027-04-05", item.registrationStart)
+            assertEquals(RegistrationStatus.Open, item.registrationStatus)
+            assertEquals("Abertas até 12/05/2027", item.registrationCaption())
+            assertEquals("Abrem em 05/04/2027", item.copy(registrationStatus = RegistrationStatus.Upcoming).registrationCaption())
+            assertEquals("Encerradas em 12/05/2027", item.copy(registrationStatus = RegistrationStatus.Closed).registrationCaption())
+        }
+        val older = api.parse(record().put("uf", JSONObject.NULL).put("board", "  "), false)
+        assertNull(older.uf)
+        assertNull(older.board)
+        assertNull(older.registrationCaption())
     }
 
     @Test fun rejectsInvalidProvenanceAndPageRanges() {

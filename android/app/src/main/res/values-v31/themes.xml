@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Radar" parent="Theme.Radar.Base">
+        <item name="android:windowSplashScreenBackground">@color/radar_launch</item>
+    </style>
+</resources>

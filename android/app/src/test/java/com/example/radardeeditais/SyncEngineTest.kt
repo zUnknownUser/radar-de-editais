@@ -5,8 +5,8 @@ import org.junit.Test
 class SyncEngineTest {
     class Memory : StateStore {
         val rows = mutableMapOf<Triple<String,String,String>, SyncEntry>()
-        override fun edit(uid: String, kind: String, id: String, value: Boolean) {
-            val k = Triple(uid,kind,id); rows[k] = SyncModel.edit(rows[k],id,value)
+        override fun edit(uid: String, kind: String, id: String, value: Boolean, label: String?) {
+            val k = Triple(uid,kind,id); rows[k] = SyncModel.edit(rows[k],id,value,label)
         }
         override fun pull(uid: String, kind: String, remote: ServerValue) {
             val k = Triple(uid,kind,remote.id); rows[k] = SyncModel.pull(rows[k],remote)
@@ -40,6 +40,54 @@ class SyncEngineTest {
             rows[key] = value
             return PutResult(value, false)
         }
+    }
+    @Test fun unavailableItemDoesNotBlockTheQueueOrBusyLoopAndCanRecover() = runBlocking {
+        val store = Memory()
+        val server = FakeApi().apply { rejectOnce = false }
+        var unavailable = true
+        var attempts = 0
+        val api = object : StateApi by server {
+            override suspend fun put(kind: String, sent: SyncEntry, token: String): PutResult {
+                if (sent.id == "a") {
+                    attempts++
+                    if (unavailable) throw SyncHttp(404)
+                }
+                return server.put(kind, sent, token)
+            }
+        }
+        store.edit("u", "favorites", "a", true, "Edital A")
+        store.edit("u", "favorites", "b", true)
+        store.edit("u", "progress", "c", true)
+        val engine = SyncEngine(api, store, { _, _ -> "token" }, { true })
+        val first = engine.sync("u")
+        assertEquals(SyncReport(1, 0, 1), first)
+        assertEquals(0, first.retryable)
+        assertEquals("Edital A", store.rows.getValue(Triple("u", "favorites", "a")).label)
+        assertTrue(store.rows.getValue(Triple("u", "favorites", "a")).dirty)
+        assertEquals(true, server.rows["favorites" to "b"]?.value)
+        assertEquals(true, server.rows["progress" to "c"]?.value)
+        assertEquals(first, engine.sync("u"))
+        assertEquals(1, attempts)
+        unavailable = false
+        assertEquals(SyncReport(0, 0), engine.sync("u", manual = true))
+        assertEquals(2, attempts)
+        assertEquals(true, server.rows["favorites" to "a"]?.value)
+    }
+    @Test fun unavailableRevisionDoesNotHideANewerEditOrBlockANewSession() = runBlocking {
+        val store = Memory()
+        val api = FakeApi().apply { rejectOnce = false }
+        var attempts = 0
+        api.onPut = { _, _ -> attempts++; throw SyncHttp(404) }
+        store.edit("u", "progress", "x", true)
+        fun session() = SyncEngine(api, store, { _, _ -> "token" }, { true })
+        val first = session()
+        first.sync("u")
+        store.edit("u", "progress", "x", false)
+        first.sync("u")
+        assertEquals(2, attempts)
+        api.onPut = null
+        assertEquals(SyncReport(0, 0), session().sync("u"))
+        assertEquals(false, api.rows["progress" to "x"]?.value)
     }
     @Test fun syncPaginatesRefreshesAndResolvesConflict() = runBlocking {
         val store = Memory(); val api = FakeApi(); var refreshes = 0

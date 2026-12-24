@@ -13,7 +13,8 @@ val firebaseConfig: Map<String, String> = file("google-services.json").takeIf { 
     } ?: error("google-services.json nao corresponde ao applicationId")
     val ci = client["client_info"] as Map<*, *>
     val key = (client["api_key"] as List<*>).first() as Map<*, *>
-    mapOf("appId" to ci["mobilesdk_app_id"].toString(), "apiKey" to key["current_key"].toString(), "projectId" to info["project_id"].toString())
+    val webClient = (client["oauth_client"] as? List<*>)?.map { it as Map<*, *> }?.firstOrNull { it["client_type"] == 3 }?.get("client_id")?.toString() ?: ""
+    mapOf("webClientId" to webClient, "appId" to ci["mobilesdk_app_id"].toString(), "apiKey" to key["current_key"].toString(), "projectId" to info["project_id"].toString())
 } ?: emptyMap()
 
 android {
@@ -21,12 +22,12 @@ android {
     compileSdk = 36
     defaultConfig { applicationId = "com.example.radardeeditais"; minSdk = 24; targetSdk = 36; versionCode = 1; versionName = "0.1" }
     buildFeatures { compose = true; buildConfig = true }
-    defaultConfig { resValue("string", "radar_api_url", providers.gradleProperty("radarApiUrl").orElse("").get()) }
+    defaultConfig { resValue("string", "radar_api_url", providers.gradleProperty("radarApiUrl").orElse("https://radar-de-editais-production.up.railway.app").get()) }
     defaultConfig {
         resValue("string", "radar_firebase_app_id", providers.gradleProperty("radarFirebaseAppId").orElse(firebaseConfig["appId"] ?: "").get())
         resValue("string", "radar_firebase_api_key", providers.gradleProperty("radarFirebaseApiKey").orElse(firebaseConfig["apiKey"] ?: "").get())
         resValue("string", "radar_firebase_project_id", providers.gradleProperty("radarFirebaseProjectId").orElse(firebaseConfig["projectId"] ?: "").get())
-        resValue("string", "radar_google_web_client_id", providers.gradleProperty("radarGoogleWebClientId").orElse("").get())
+        resValue("string", "radar_google_web_client_id", providers.gradleProperty("radarGoogleWebClientId").orElse(firebaseConfig["webClientId"] ?: "").get())
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

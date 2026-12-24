@@ -5,7 +5,7 @@ import Foundation
         defer { try? FileManager.default.removeItem(at: root) }
         let id = UUID().uuidString.lowercased()
         let a = try SyncStore(root: root, namespace: "test-api", uid: "person-a")
-        try await a.edit(.favorites, id: id, value: true)
+        try await a.edit(.favorites, id: id, value: true, label: "Analista de Saúde")
         let sent = await a.snapshot(.favorites)[0]
         try await a.edit(.favorites, id: id, value: false)
         try await a.reply(.favorites, sent: sent, remote: .init(id: id, value: true, version: 1), conflict: false)
@@ -19,10 +19,14 @@ import Foundation
         precondition(otherRows.isEmpty)
         let reopened = try SyncStore(root: root, namespace: "test-api", uid: "person-a")
         let rows = await reopened.snapshot(.favorites)
-        precondition(rows == [after])
+        precondition(rows == [after] && rows[0].label == "Analista de Saúde")
         try await reopened.reply(.favorites, sent: after, remote: .init(id: id, value: true, version: 2), conflict: true)
         let clash = await reopened.snapshot(.favorites)[0]
-        precondition(clash.conflict?.version == 2)
+        precondition(clash.conflict?.version == 2 && clash.label == "Analista de Saúde")
+        let previous = await reopened.snapshotAll()
+        try await reopened.pullMany(.favorites, remotes: [.init(id: id, value: true, version: 2)])
+        let current = await reopened.snapshotAll()
+        precondition(previous.generation == current.generation)
         try await reopened.resolve(.favorites, id: id, useLocal: true)
         let resolved = await reopened.snapshot(.favorites)[0]
         precondition(resolved.version == 2 && resolved.dirty && resolved.conflict == nil)

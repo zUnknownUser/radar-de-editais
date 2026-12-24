@@ -36,7 +36,7 @@ class AccountUiProbeActivity : ComponentActivity() {
                     Row {
                         TextButton(onClick = { account.switch("test-a") }) { Text("Teste A") }
                         TextButton(onClick = { account.switch("test-b") }) { Text("Teste B") }
-                        TextButton(onClick = { account.switch(null) }) { Text("Convidado") }
+                        TextButton(onClick = { account.switch(null) }) { Text("Sair") }
                     }
                     Box(Modifier.weight(1f)) { RemoteRadarApp("http://10.0.2.2:3001", account, "-ui-test") }
                 }
