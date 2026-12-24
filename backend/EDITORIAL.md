@@ -30,6 +30,8 @@ Esta CLI não agenda nem implementa retries; ainda não há descoberta automáti
 Validação local: teste de transporte simulado, CLI com PDF sintético e PostgreSQL efêmero, e leitura HTTPS do PDF de demonstração público da W3C (não é um edital). Depois, houve simulação isolada e parcial de um edital real; não houve publicação externa.
 
 ## Monitoramento experimental
+
+Cada fonte representa uma URL imutável. Para trocar o endereço, desabilite a fonte antiga e cadastre uma nova após conferência humana; não transfira seu histórico. A migração impede mudanças futuras, mas não corrige histórico já inconsistente.
 O worker verifica apenas URLs de PDF previamente cadastradas em `monitored_sources`; não descobre links novos nem prova que uma fonte é oficial. Cadastre e habilite fontes somente após conferência humana; a lista de hosts exatos no ambiente é uma segunda restrição.
 
 Com migrações aplicadas em banco isolado e diretório absoluto, gravável e durável para os PDFs:
@@ -39,5 +41,7 @@ DATABASE_URL=... RADAR_PDF_ARCHIVE=/caminho/duravel RADAR_MONITOR_HOSTS=origem.e
 ```
 
 O processo consulta itens vencidos, usa lease transacional e verifica SHA-256. Quando muda, arquiva e extrai; insere uma descoberta pendente de revisão, sem estruturar, publicar ou alertar. Sem mudança, não cria descoberta duplicada. Falhas por fonte são reagendadas com backoff; falhas de infraestrutura também são repetidas com limite. SIGTERM/SIGINT interrompe a espera e aguarda a operação em curso antes de fechar o pool.
+
+As verificações de lease entre etapas reduzem trabalho obsoleto, mas não são fencing atômico. Uma ingestão iniciada pode persistir dados órfãos após a perda do lease; a descoberta só é inserida na conclusão protegida.
 
 Limites: não há renovação de lease longa, descoberta de novos endereços, suporte a redirects/login, interface editorial autenticada, alerta ao usuário, supervisão, backup ou restauração verificados. Arquivo e banco não são uma transação única. Não disponibilizar como serviço de produção antes de revisar privilégios, rede, fontes, políticas de acesso, armazenamento e observabilidade. A saída não substitui conferência editorial do PDF e das páginas.

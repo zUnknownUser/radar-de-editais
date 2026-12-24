@@ -22,7 +22,7 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
   const due = () => pool.query("UPDATE monitored_sources SET next_check_at=now()-interval '1 second' WHERE id=$1", [id]);
   const makePdf = async text => { const doc = await PDFDocument.create(); doc.addPage().drawText(text); return Buffer.from(await doc.save()); };
   try {
-    for (const file of ['001_initial.sql', '002_ingestion.sql', '005_monitor.sql']) await pool.query(await fs.readFile(path.join(__dirname, '../migrations', file), 'utf8'));
+    for (const file of ['001_initial.sql', '002_ingestion.sql', '005_monitor.sql', '006_monitor_url_immutable.sql']) await pool.query(await fs.readFile(path.join(__dirname, '../migrations', file), 'utf8'));
     id = (await pool.query("INSERT INTO monitored_sources(url,allowed_host,enabled,interval_seconds) VALUES($1,'example.org',true,300) RETURNING id", [url])).rows[0].id;
     const pair = await Promise.all([claim(pool), claim(pool)]);
     assert.equal(pair.filter(Boolean).length, 1);
@@ -62,16 +62,17 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     await due();
     bytes = await makePdf('Terceiro documento ficticio');
     let archiveCalls = 0, ingestCalls = 0;
+    await assert.rejects(pool.query('UPDATE monitored_sources SET url=$2 WHERE id=$1', [id, changedUrl]), /MONITOR_SOURCE_URL_IMMUTABLE/);
     const moved = await runOne(pool, {
       ...options,
-      fetch: async () => { await pool.query('UPDATE monitored_sources SET url=$2 WHERE id=$1', [id, changedUrl]); return bytes; },
+      fetch: async () => { await pool.query('UPDATE monitored_sources SET enabled=false WHERE id=$1', [id]); return bytes; },
       archive: async () => { archiveCalls++; throw new Error('UNEXPECTED_ARCHIVE'); },
       ingest: async () => { ingestCalls++; throw new Error('UNEXPECTED_INGEST'); },
     });
     assert.equal(moved.status, 'lost');
     assert.equal(archiveCalls, 0);
     assert.equal(ingestCalls, 0);
-    await pool.query('UPDATE monitored_sources SET url=$2, lease_token=NULL, lease_until=NULL WHERE id=$1', [id, url]);
+    await pool.query('UPDATE monitored_sources SET enabled=true, lease_token=NULL, lease_until=NULL WHERE id=$1', [id]);
     await due();
     const expired = await runOne(pool, {
       ...options,
@@ -81,6 +82,16 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     assert.equal(expired.status, 'lost');
     assert.equal(archiveCalls, 1);
     assert.equal(ingestCalls, 0);
+    await pool.query('UPDATE monitored_sources SET enabled=false, lease_token=NULL, lease_until=NULL WHERE id=$1', [id]);
+    bytes = original;
+    const nextId = (await pool.query("INSERT INTO monitored_sources(url,allowed_host,enabled,interval_seconds) VALUES($1,'example.org',true,300) RETURNING id", [changedUrl])).rows[0].id;
+    const next = await runOne(pool, options);
+    assert.equal(next.status, 'changed');
+    assert.equal(next.sourceId, nextId);
+    const nextDiscoveries = (await pool.query('SELECT d.review_state, r.url FROM monitor_discoveries d JOIN ingestion_runs r ON r.id=d.run_id WHERE d.source_id=$1', [nextId])).rows;
+    assert.equal(nextDiscoveries.length, 1);
+    assert.equal(nextDiscoveries[0].review_state, 'pending');
+    assert.equal(nextDiscoveries[0].url, changedUrl);
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
