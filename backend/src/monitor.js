@@ -15,29 +15,33 @@ async function claim(pool) {
     FROM due WHERE s.id=due.id RETURNING s.*`, [token]);
   return result.rows[0] || null;
 }
+async function completeInTransaction(client, source, sha, runId) {
+  // Lock first: evaluate expiry only after any lock wait.
+  await client.query('SELECT id FROM monitored_sources WHERE id=$1 FOR UPDATE', [source.id]);
+  const updated = await client.query(`
+    UPDATE monitored_sources SET last_sha256=$3, last_checked_at=clock_timestamp(), consecutive_failures=0,
+    last_error=NULL, next_check_at=clock_timestamp()+interval_seconds*interval '1 second', lease_token=NULL, lease_until=NULL
+    WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND enabled AND url=$4 AND allowed_host=$5 RETURNING id`,
+    [source.id, source.lease_token, sha, source.url, source.allowed_host]);
+  if (!updated.rowCount) return false;
+  if (runId) {
+    const discovery = await client.query(`
+      INSERT INTO monitor_discoveries(source_id, sha256, run_id)
+      SELECT s.id, $3, r.id FROM monitored_sources s JOIN ingestion_runs r ON r.url=s.url
+      WHERE s.id=$1 AND r.id=$2 AND r.sha256=$3 AND r.status='complete'
+      ON CONFLICT(source_id, sha256) DO UPDATE SET last_seen_at=clock_timestamp() RETURNING id`,
+      [source.id, runId, sha]);
+    if (discovery.rowCount !== 1) throw new Error('MONITOR_RUN_MISMATCH');
+  }
+  return true;
+}
 async function complete(pool, source, sha, runId) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    // Lock first: evaluate expiry only after any lock wait.
-    await client.query('SELECT id FROM monitored_sources WHERE id=$1 FOR UPDATE', [source.id]);
-    const updated = await client.query(`
-      UPDATE monitored_sources SET last_sha256=$3, last_checked_at=clock_timestamp(), consecutive_failures=0,
-      last_error=NULL, next_check_at=clock_timestamp()+interval_seconds*interval '1 second', lease_token=NULL, lease_until=NULL
-      WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() AND enabled AND url=$4 AND allowed_host=$5 RETURNING id`,
-      [source.id, source.lease_token, sha, source.url, source.allowed_host]);
-    if (!updated.rowCount) { await client.query('ROLLBACK'); return false; }
-    if (runId) {
-      const discovery = await client.query(`
-        INSERT INTO monitor_discoveries(source_id, sha256, run_id)
-        SELECT s.id, $3, r.id FROM monitored_sources s JOIN ingestion_runs r ON r.url=s.url
-        WHERE s.id=$1 AND r.id=$2 AND r.sha256=$3 AND r.status='complete'
-        ON CONFLICT(source_id, sha256) DO UPDATE SET last_seen_at=clock_timestamp() RETURNING id`,
-        [source.id, runId, sha]);
-      if (discovery.rowCount !== 1) throw new Error('MONITOR_RUN_MISMATCH');
-    }
-    await client.query('COMMIT');
-    return true;
+    const owned = await completeInTransaction(client, source, sha, runId);
+    await client.query(owned ? 'COMMIT' : 'ROLLBACK');
+    return owned;
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { client.release(); }
 }
@@ -77,17 +81,22 @@ async function runOne(pool, options) {
     const bytes = await (options.fetch || fetchPdf)(url.href, source.allowed_host);
     if (!await ownsLease(pool, source)) return { status: 'lost', sourceId: source.id };
     const sha = createHash('sha256').update(bytes).digest('hex');
-    let runId = null;
     if (sha !== source.last_sha256) {
       const archived = await (options.archive || archivePdf)(options.archiveDir, bytes);
+      if (archived.sha256 !== sha) throw new Error('ARCHIVE_HASH_MISMATCH');
       if (!await ownsLease(pool, source)) return { status: 'lost', sourceId: source.id };
-      const run = await (options.ingest || ingestPdf)(pool, url.href, bytes);
-      if (run.sha256 !== sha || archived.sha256 !== sha) throw new Error('ARCHIVE_HASH_MISMATCH');
-      runId = run.runId;
-      if (!runId) throw new Error('MONITOR_RUN_MISSING');
+      await ingestPdf(pool, url.href, bytes, {
+        recordFailure: false,
+        beforeCommit: async (client, run) => {
+          if (run.sha256 !== sha) throw new Error('ARCHIVE_HASH_MISMATCH');
+          if (!run.runId) throw new Error('MONITOR_RUN_MISSING');
+          if (!await completeInTransaction(client, source, sha, run.runId)) throw new Error('MONITOR_LEASE_LOST');
+        }
+      });
+      return { status: 'changed', sourceId: source.id };
     }
-    const owned = await complete(pool, source, sha, runId);
-    return { status: owned ? (runId ? 'changed' : 'unchanged') : 'lost', sourceId: source.id };
+    const owned = await complete(pool, source, sha, null);
+    return { status: owned ? 'unchanged' : 'lost', sourceId: source.id };
   } catch (error) {
     const result = await fail(pool, source, error);
     return { status: result.owned ? 'failed' : 'lost', sourceId: source.id, error: result.code };

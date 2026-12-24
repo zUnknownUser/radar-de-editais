@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -48,7 +48,22 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     assert.equal(discoveries[0].review_state, 'pending');
     await pool.query("UPDATE monitor_discoveries SET review_state='reviewed' WHERE id=$1", [discoveries[0].id]);
     await due();
-    assert.equal((await runOne(pool, { ...options, ingest: async () => { throw Error('SHOULD_NOT_INGEST'); } })).status, 'unchanged');
+    let ingestCalls = 0;
+    const guardedPool = {
+      query: (...args) => pool.query(...args),
+      connect: async () => {
+        const client = await pool.connect();
+        return {
+          query: (sql, ...args) => {
+            if (typeof sql === 'string' && sql.startsWith('INSERT INTO source_documents')) { ingestCalls++; throw Error('UNEXPECTED_INGEST'); }
+            return client.query(sql, ...args);
+          },
+          release: () => client.release()
+        };
+      }
+    };
+    assert.equal((await runOne(guardedPool, options)).status, 'unchanged');
+    assert.equal(ingestCalls, 0);
     const original = bytes;
     bytes = await makePdf('Segundo documento ficticio');
     await due();
@@ -65,23 +80,21 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     assert.equal(row.last_error, 'MONITOR_HOST_DENIED');
     await due();
     bytes = await makePdf('Terceiro documento ficticio');
-    let archiveCalls = 0, ingestCalls = 0;
+    let archiveCalls = 0;
     await assert.rejects(pool.query('UPDATE monitored_sources SET url=$2 WHERE id=$1', [id, changedUrl]), /MONITOR_SOURCE_URL_IMMUTABLE/);
-    const moved = await runOne(pool, {
+    const moved = await runOne(guardedPool, {
       ...options,
       fetch: async () => { await pool.query('UPDATE monitored_sources SET enabled=false WHERE id=$1', [id]); return bytes; },
       archive: async () => { archiveCalls++; throw new Error('UNEXPECTED_ARCHIVE'); },
-      ingest: async () => { ingestCalls++; throw new Error('UNEXPECTED_INGEST'); },
     });
     assert.equal(moved.status, 'lost');
     assert.equal(archiveCalls, 0);
     assert.equal(ingestCalls, 0);
     await pool.query('UPDATE monitored_sources SET enabled=true, lease_token=NULL, lease_until=NULL WHERE id=$1', [id]);
     await due();
-    const expired = await runOne(pool, {
+    const expired = await runOne(guardedPool, {
       ...options,
-      archive: async () => { archiveCalls++; await pool.query("UPDATE monitored_sources SET lease_until=now()-interval '1 second' WHERE id=$1", [id]); return {}; },
-      ingest: async () => { ingestCalls++; throw new Error('UNEXPECTED_INGEST'); },
+      archive: async () => { archiveCalls++; await pool.query("UPDATE monitored_sources SET lease_until=now()-interval '1 second' WHERE id=$1", [id]); return { sha256: createHash('sha256').update(bytes).digest('hex') }; },
     });
     assert.equal(expired.status, 'lost');
     assert.equal(archiveCalls, 1);
@@ -101,5 +114,75 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
     await admin.end();
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+test('monitor rolls back ingestion when lease is lost during persistence', { skip: db !== local }, async () => {
+  const admin = new Pool({ connectionString: db });
+  const schema = 'monitor_fence_' + randomUUID().replaceAll('-', '');
+  await admin.query(`CREATE SCHEMA "${schema}"`);
+  const pool = new Pool({ connectionString: db, options: `-c search_path=${schema},public` });
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'radar-monitor-fence-'));
+  try {
+    for (const file of ['001_initial.sql', '002_ingestion.sql', '005_monitor.sql', '006_monitor_url_immutable.sql']) await pool.query(await fs.readFile(path.join(__dirname, '../migrations', file), 'utf8'));
+    const url = 'https://example.org/fence-' + randomUUID() + '.pdf';
+    const id = (await pool.query("INSERT INTO monitored_sources(url,allowed_host,enabled,interval_seconds) VALUES($1,'example.org',true,300) RETURNING id", [url])).rows[0].id;
+    const doc = await PDFDocument.create(); doc.addPage().drawText('Ficticio'); const bytes = Buffer.from(await doc.save());
+    const expire = () => pool.query("UPDATE monitored_sources SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+    let expired = false;
+    const wrappedPool = {
+      query: (...args) => pool.query(...args),
+      connect: async () => {
+        const client = await pool.connect();
+        return {
+          query: async (sql, ...args) => {
+            const result = await client.query(sql, ...args);
+            if (!expired && typeof sql === 'string' && sql.startsWith('INSERT INTO ingested_pages')) { expired = true; await expire(); }
+            return result;
+          },
+          release: () => client.release(),
+        };
+      },
+    };
+    const result = await runOne(wrappedPool, { allowedHosts: new Set(['example.org']), archiveDir: dir, fetch: async () => bytes });
+    assert.equal(expired, true);
+    assert.equal(result.status, 'lost');
+    for (const table of ['source_documents', 'ingestion_runs', 'ingested_pages', 'monitor_discoveries']) {
+      assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, 0, table);
+    }
+    const staleRow = (await pool.query('SELECT last_sha256, consecutive_failures FROM monitored_sources WHERE id=$1', [id])).rows[0];
+    assert.deepEqual(staleRow, { last_sha256: null, consecutive_failures: 0 });
+    const invalid = Buffer.from('%PDF-1.7 invalid');
+    const bad = await runOne(pool, { allowedHosts: new Set(['example.org']), archiveDir: dir, fetch: async () => invalid });
+    assert.equal(bad.status, 'failed');
+    const invalidHash = createHash('sha256').update(invalid).digest('hex');
+    assert.ok((await fs.stat(path.join(dir, `${invalidHash}.pdf`))).isFile());
+    assert.equal((await pool.query('SELECT consecutive_failures FROM monitored_sources WHERE id=$1', [id])).rows[0].consecutive_failures, 1);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM ingestion_runs')).rows[0].n, 0);
+    await pool.query("UPDATE monitored_sources SET next_check_at=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+    let discoveryAttempted = false;
+    const failingPool = {
+      query: (...args) => pool.query(...args),
+      connect: async () => {
+        const client = await pool.connect();
+        return {
+          query: (sql, ...args) => {
+            if (typeof sql === 'string' && sql.includes('INSERT INTO monitor_discoveries')) { discoveryAttempted = true; throw Error('TEST_DISCOVERY_FAILURE'); }
+            return client.query(sql, ...args);
+          },
+          release: () => client.release()
+        };
+      }
+    };
+    const failed = await runOne(failingPool, { allowedHosts: new Set(['example.org']), archiveDir: dir, fetch: async () => bytes });
+    assert.equal(discoveryAttempted, true);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.error, 'TEST_DISCOVERY_FAILURE');
+    for (const table of ['source_documents', 'ingestion_runs', 'ingested_pages', 'monitor_discoveries']) {
+      assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, 0, table);
+    }
+    const failedRow = (await pool.query('SELECT last_sha256, consecutive_failures FROM monitored_sources WHERE id=$1', [id])).rows[0];
+    assert.deepEqual(failedRow, { last_sha256: null, consecutive_failures: 2 });
+  } finally {
+    await pool.end(); await admin.query(`DROP SCHEMA "${schema}" CASCADE`); await admin.end(); await fs.rm(dir, { recursive: true, force: true });
   }
 });
