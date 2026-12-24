@@ -84,3 +84,11 @@ O módulo `monitor-review-routes.js` pode ser registrado apenas por injeção ex
 O contrato exige verificador confiável de Firebase ID token com checagem de revogação, claim booleano próprio `radar_monitor_reviewer: true` e UID como ator; corpo não fornece ator. Listagem, detalhes e página são limitados; triagem exige ID de pedido, estado anterior, destino, hash e motivo. Respostas usam `no-store`; conflitos retornam 409. A triagem não publica nem substitui revisão editorial.
 
 Antes de uso real faltam definição e concessão controlada de papéis, revogação operacional de sessões e claims, teste com identidade real, acesso de rede, limites de abuso, privilégios SQL mínimos e trilha protegida. Remover um claim não invalida por si só tokens já emitidos; planejar revogação de sessões. SQL direto pode contornar a trilha. Não registrar informação sensível no motivo.
+
+### Snapshot local do monitor (somente leitura)
+
+Em banco isolado já migrado, `node src/monitor-status-cli.js` usa `DATABASE_URL` e retorna agregados em um único snapshot. Não exibe URLs, IDs, hashes, tokens ou mensagens de erro do banco. Contagens são strings decimais para evitar perda de precisão. A ferramenta não autentica operadores; restrinja o acesso ao banco e prefira papel somente leitura. Não há endpoint ou coleta periódica automática.
+
+`claimable_due` conta fontes habilitadas vencidas sem lease ativo; `active_leases` e `expired_leases` são totais naquele instante, não prova de que o processo está vivo. `failing` conta fontes habilitadas com falhas consecutivas; `never_completed_check` conta fontes habilitadas com ausência de `last_checked_at`, que é atualizado na conclusão, não em falhas. `most_recent_completed_check_at` não comprova saúde atual. Fila pendente inclui reabertas; `oldest_pending_at` usa primeira descoberta, não momento de reabertura. Nenhuma fonte configurada não significa saúde OK.
+
+O snapshot não mede liveness, durabilidade de arquivos, completude ou qualidade editorial; faltam supervisão, alertas, backup/restauração, limites e autorização operacional antes de uso em produção. Consultas agregadas percorrem as tabelas; avaliar custo conforme crescimento.
