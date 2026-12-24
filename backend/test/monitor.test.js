@@ -31,6 +31,10 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     const current = await claim(pool);
     assert.notEqual(current.lease_token, stale.lease_token);
     assert.equal(await complete(pool, stale, 'a'.repeat(64), null), false);
+    const beforeMismatch = (await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0];
+    await assert.rejects(complete(pool, current, 'a'.repeat(64), randomUUID()), /MONITOR_RUN_MISMATCH/);
+    assert.deepEqual((await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0], beforeMismatch);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM monitor_discoveries WHERE source_id=$1', [id])).rows[0].n, 0);
     assert.deepEqual(await fail(pool, current, new Error('TEST_FAILURE')), { owned: true, code: 'TEST_FAILURE' });
     let row = (await pool.query('SELECT * FROM monitored_sources WHERE id=$1', [id])).rows[0];
     assert.equal(row.consecutive_failures, 1);
