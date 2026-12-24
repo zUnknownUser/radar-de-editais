@@ -57,3 +57,14 @@ node src/monitor-sources-cli.js disable UUID
 O cadastro exige HTTPS, host exato em minúsculas e intervalo inteiro de 300 a 604800 segundos; cria a fonte **desabilitada**. A URL é normalizada e não admite credenciais, consulta, fragmento, porta não padrão ou IP literal. Confira a URL retornada, a origem e a permissão de coleta antes de habilitar; a CLI não prova que a fonte é oficial. O worker ainda requer o host na lista `RADAR_MONITOR_HOSTS`.
 `enable` agenda para agora; `enable` e `disable` invalidam o lease sob lock, inclusive em chamadas repetidas. Se o worker estiver rodando, habilitar pode iniciar uma requisição. Desabilitar impede a conclusão posterior de um lease invalidado, mas não desfaz uma conclusão anterior nem apaga arquivo já gravado. Troque URLs desabilitando a antiga e criando outra fonte, sem transferir histórico.
 A CLI não autentica operadores ou audita mudanças; restrinja acesso ao banco e não exponha como endpoint. Ainda é somente para testes: descoberta, revisão editorial, armazenamento, supervisão, backups e outras limitações acima continuam pendentes antes de produção.
+
+### Consulta local da fila (experimental, somente leitura)
+Com DATABASE_URL apontando para um banco isolado já migrado:
+```sh
+node src/monitor-queue-cli.js list
+node src/monitor-queue-cli.js list CURSOR
+node src/monitor-queue-cli.js show ID
+node src/monitor-queue-cli.js page ID NUMERO
+```
+`list` retorna até 50 descobertas pendentes em ordem de UUID e um `next_cursor` quando houver mais; repita desde o início para incluir novos itens que possam ordenar antes do cursor. `show` fornece IDs, URLs, hashes, versão do extrator e contagens do documento e das páginas extraídas. Compare a proveniência e confira o PDF arquivado; a extração não comprova a origem oficial nem substitui a leitura humana. `page` mostra somente o texto extraído de uma página, limitado a 16384 caracteres, com indicador `truncated`; consulte o PDF se faltar conteúdo.
+Esses comandos não alteram estado, não estruturam, revisam, publicam ou alertam. A CLI não autentica operadores nem impõe privilégios ao banco; use somente em ambiente isolado, sem expô-la como serviço. O fluxo de triagem auditada/autenticada continua pendente.
