@@ -19,7 +19,7 @@ test('acquisition CLI composes bounded transport, archive and idempotent ingesti
   const file = path.join(dir, 'input.pdf');
   const archive = path.join(dir, 'archive');
   const fixture = path.resolve('test/fixtures/acquire-transport.js');
-  const args = ['-r', fixture, 'src/acquire-cli.js', url];
+  const args = ['-r', fixture, 'src/ingestion/acquire-cli.js', url];
   const env = { ...process.env, DATABASE_URL: db, RADAR_PDF_ARCHIVE: archive, RADAR_SOURCE_HOST: 'example.org', RADAR_TEST_PDF: file };
   try {
     const doc = await PDFDocument.create();

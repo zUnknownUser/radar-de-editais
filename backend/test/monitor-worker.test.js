@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { config, work } = require('../src/monitor-worker');
+const { config, work } = require('../src/monitor/monitor-worker');
 
 test('worker configuration requires an absolute archive and explicit valid hosts', () => {
   const valid = { DATABASE_URL: 'postgres://localhost/test', RADAR_PDF_ARCHIVE: '/tmp/archive', RADAR_MONITOR_HOSTS: ' GOV.BR,example.org ' };

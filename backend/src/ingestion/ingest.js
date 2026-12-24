@@ -1,6 +1,6 @@
 const { createHash } = require('node:crypto');
 const { extractPdf, EXTRACTOR_VERSION } = require('./extract');
-async function ingestPdf(pool, sourceUrl, buffer) {
+async function ingestPdf(pool, sourceUrl, buffer, options = {}) {
 const url = new URL(sourceUrl);
 if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error('SOURCE_URL');
 if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > 20 * 1024 * 1024) throw new Error('PDF_SIZE');
@@ -9,7 +9,7 @@ const sha = createHash('sha256').update(buffer).digest('hex');
 let pages;
 try { pages = await extractPdf(buffer); }
 catch (error) {
-await pool.query("INSERT INTO ingestion_runs(url,sha256,extractor_version,status,error_code) VALUES($1,$2,$3,'failed','PDF_EXTRACTION_FAILED') ON CONFLICT(url,sha256,extractor_version) DO UPDATE SET error_code='PDF_EXTRACTION_FAILED',updated_at=now() WHERE ingestion_runs.status='failed'", [canonicalUrl, sha, EXTRACTOR_VERSION]);
+if (options.recordFailure !== false) await pool.query("INSERT INTO ingestion_runs(url,sha256,extractor_version,status,error_code) VALUES($1,$2,$3,'failed','PDF_EXTRACTION_FAILED') ON CONFLICT(url,sha256,extractor_version) DO UPDATE SET error_code='PDF_EXTRACTION_FAILED',updated_at=now() WHERE ingestion_runs.status='failed'", [canonicalUrl, sha, EXTRACTOR_VERSION]);
 throw error;
 }
 const client = await pool.connect();
@@ -27,8 +27,11 @@ const runId = run.rows[0].id;
 if (created) for (const page of pages) {
 await client.query('INSERT INTO ingested_pages(run_id,page_number,text_content,has_text) VALUES($1,$2,$3,$4)', [runId, page.pageNumber, page.text, page.hasText]);
 }
+const result = { runId, sourceId, sha256: sha, pageCount: pages.length, reused: !created };
+// The callback uses this transaction; throwing rolls back the ingestion.
+if (options.beforeCommit) await options.beforeCommit(client, result);
 await client.query('COMMIT');
-return { runId, sourceId, sha256: sha, pageCount: pages.length, reused: !created };
+return result;
 } catch (error) { await client.query('ROLLBACK'); throw error; }
 finally { client.release(); }
 }

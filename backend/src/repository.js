@@ -1,28 +1,91 @@
 'use strict';
+const { metadataColumns, metadataKeys } = require('./catalog-metadata');
+
+const today = "(CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date";
+const registrationStatus = `CASE
+    WHEN o.registration_end < ${today} THEN 'closed'
+    WHEN o.registration_start > ${today} THEN 'upcoming'
+    WHEN o.registration_start IS NOT NULL AND o.registration_end IS NOT NULL THEN 'open'
+    ELSE 'unknown'
+  END`;
+const catalogColumns = `o.id, o.title, o.organization, catalog_label(o.area) AS area, o.updated_at, ${metadataColumns},
+  ${registrationStatus} AS "registrationStatus",
+  json_build_object('url', d.url, 'sha256', d.sha256, 'page', o.source_page) AS source`;
+const published = `FROM opportunities o JOIN source_documents d ON d.id = o.source_id WHERE o.status = 'published'`;
+const matching = `${published}
+  AND ($1::text = '' OR ($1 !~ '(^|[[:space:]])-' AND o.search_vector @@ websearch_to_tsquery('portuguese', $1))
+       OR catalog_terms(o.title, o.organization, o.area) @@ catalog_query($1))
+  AND ($2::text[] IS NULL OR catalog_label(o.board) = ANY($2))
+  AND ($3::text[] IS NULL OR o.uf = ANY($3))
+  AND ($4::text[] IS NULL OR catalog_label(o.area) = ANY($4))
+  AND ($5::text IS NULL OR ${registrationStatus} = $5)
+  AND ($6::integer IS NULL OR o.registration_end BETWEEN ${today} AND ${today} + $6::integer)
+  AND ($7::uuid[] IS NULL OR o.id = ANY($7))`;
+
+function searchParams(q, { board, uf, area, registrationStatus, deadlineDays, id } = {}) {
+  return [q, board ?? null, uf ?? null, area ?? null, registrationStatus ?? null, deadlineDays ?? null, id ?? null];
+}
+
+function catalogItem(row) {
+  if (row.board != null) row.board = row.board.trim() || null;
+  for (const key of metadataKeys) if (row[key] == null) delete row[key];
+  return row;
+}
+
 const configs = {
 favorites: { table: 'favorites', key: 'opportunity_id', value: 'saved', source: "opportunities r", condition: "r.status = 'published'" },
 progress: { table: 'progress', key: 'topic_id', value: 'completed', source: "topics r JOIN sections s ON s.id=r.section_id JOIN opportunities o ON o.id=s.opportunity_id", condition: "o.status = 'published'" }
 };
 function repository(pool) {
 return {
-async list(q, limit, offset) {
-const sql = `SELECT o.id,o.title,o.organization,o.area,o.updated_at, json_build_object('url',d.url,'sha256',d.sha256,'page',o.source_page) AS source FROM opportunities o JOIN source_documents d ON d.id=o.source_id WHERE o.status='published' AND ($1='' OR o.search_vector @@ websearch_to_tsquery('portuguese',$1)) ORDER BY o.updated_at DESC,o.id LIMIT $2 OFFSET $3`;
-return (await pool.query(sql, [q, limit, offset])).rows;
+async ready() {
+  // Exercise the catalog schema as well as the database connection. No data
+  // is exposed, and a missing migration fails readiness before serving traffic.
+  await pool.query({
+    text: `SELECT catalog_terms(title, organization, area), catalog_query('teste'),
+                  catalog_label(area), board, uf, registration_start, registration_end
+           FROM opportunities LIMIT 0`,
+    query_timeout: 3000
+  });
+},
+async list(q, limit, offset, filters) {
+  const sql = `SELECT ${catalogColumns} ${matching} ORDER BY o.updated_at DESC, o.id LIMIT $8 OFFSET $9`;
+  const result = await pool.query(sql, [...searchParams(q, filters), limit, offset]);
+  return result.rows.map(catalogItem);
+},
+async count(q, filters) {
+  const result = await pool.query(`SELECT count(*)::integer AS count ${matching}`, searchParams(q, filters));
+  return result.rows[0].count;
+},
+async filters() {
+  const sql = `SELECT
+    COALESCE(array_agg(DISTINCT board ORDER BY board) FILTER (WHERE length(board) BETWEEN 1 AND 200), '{}') AS boards,
+    COALESCE(array_agg(DISTINCT uf ORDER BY uf) FILTER (WHERE uf ~ '[^[:space:]]'), '{}') AS ufs,
+    COALESCE(array_agg(DISTINCT area ORDER BY area) FILTER (WHERE length(area) BETWEEN 1 AND 200), '{}') AS areas
+    FROM (
+      SELECT catalog_label(board) AS board, uf, catalog_label(area) AS area
+      FROM opportunities WHERE status = 'published'
+    ) labels`;
+  return (await pool.query(sql)).rows[0];
 },
 async detail(id) {
-const result = await pool.query(`SELECT o.id,o.title,o.organization,o.area,o.updated_at, json_build_object('url',d.url,'sha256',d.sha256,'page',o.source_page) AS source FROM opportunities o JOIN source_documents d ON d.id=o.source_id WHERE o.id=$1 AND o.status='published'`, [id]);
-if (!result.rowCount) return null;
-const rows = (await pool.query(`SELECT s.id AS section_id,s.title AS section_title,s.position AS section_position,t.id AS topic_id,t.title AS topic_title,t.position AS topic_position,t.page_start,t.page_end FROM sections s JOIN topics t ON t.section_id=s.id JOIN opportunities o ON o.id=s.opportunity_id WHERE s.opportunity_id=$1 AND o.status='published' ORDER BY s.position,t.position`, [id])).rows;
-const sections = [];
-for (const row of rows) {
-let section = sections[sections.length - 1];
-if (!section || section.id !== row.section_id) {
-section = { id: row.section_id, title: row.section_title, position: row.section_position, topics: [] };
-sections.push(section);
-}
-section.topics.push({ id: row.topic_id, title: row.topic_title, position: row.topic_position, page_start: row.page_start, page_end: row.page_end });
-}
-return { ...result.rows[0], sections };
+  // One statement gives the header, source and tree the same MVCC snapshot.
+  const result = await pool.query(`SELECT ${catalogColumns},
+    COALESCE((
+      SELECT json_agg(json_build_object(
+        'id', s.id, 'title', s.title, 'position', s.position,
+        'topics', (
+          SELECT json_agg(json_build_object(
+            'id', t.id, 'title', t.title, 'position', t.position,
+            'page_start', t.page_start, 'page_end', t.page_end
+          ) ORDER BY t.position)
+          FROM topics t WHERE t.section_id = s.id
+        )
+      ) ORDER BY s.position)
+      FROM sections s WHERE s.opportunity_id = o.id
+    ), '[]'::json) AS sections
+    ${published} AND o.id = $1`, [id]);
+  return result.rows.length ? catalogItem(result.rows[0]) : null;
 },
 async state(kind, uid, limit, offset) {
 const c = configs[kind];

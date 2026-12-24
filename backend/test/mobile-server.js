@@ -6,7 +6,7 @@ const { repository } = require('../src/repository');
 const { createApp } = require('../src/app');
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const verify = async token => {
-  if (!['test-a', 'test-b'].includes(token)) throw new Error('unauthorized');
+  if (!['test-a', 'test-b'].includes(token)) throw Object.assign(new Error('unauthorized'), { code: 'auth/invalid-id-token' });
   return { uid: 'mobile-probe-' + token };
 };
 const app = createApp({ repo: repository(pool), verify });

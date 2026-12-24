@@ -5,8 +5,8 @@ const dns = require('node:dns/promises');
 const https = require('node:https');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { sourceUrl, publicV4, fetchPdf } = require('../src/fetch');
-const { MAX_BYTES } = require('../src/archive');
+const { sourceUrl, publicV4, fetchPdf } = require('../src/ingestion/fetch');
+const { MAX_BYTES } = require('../src/ingestion/archive');
 test('source is explicit HTTPS host and rejects non-public addresses', () => {
   assert.equal(sourceUrl('https://example.org/file.pdf', 'example.org').hostname, 'example.org');
   for (const url of ['http://example.org/a', 'https://user@example.org/a', 'https://example.org/a?token=x', 'https://example.org/a#x', 'https://example.org:8443/a', 'https://127.0.0.1/a', 'https://evil.example.org/a']) {

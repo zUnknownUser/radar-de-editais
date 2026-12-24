@@ -10,7 +10,7 @@
     "test": "node --test test/*.test.js",
     "start": "node src/server.js",
     "migrate": "node src/migrate.js",
-    "monitor": "node src/monitor-worker.js"
+    "monitor": "node src/monitor/monitor-worker.js"
   },
   "keywords": [],
   "author": "",

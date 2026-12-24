@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { PDFDocument } = require('pdf-lib');
-const { ingestPdf } = require('../src/ingest');
+const { ingestPdf } = require('../src/ingestion/ingest');
 const dbUrl = process.env.TEST_DATABASE_URL;
 async function fixture(label) {
 const pdf = await PDFDocument.create();

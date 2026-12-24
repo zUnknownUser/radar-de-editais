@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PDFDocument } = require('pdf-lib');
-const { extractPdf } = require('../src/extract');
+const { extractPdf } = require('../src/ingestion/extract');
 test('extracts ordered pages and flags blank pages without publishing', async () => {
 const pdf = await PDFDocument.create();
 pdf.addPage().drawText('Edital ficticio pagina um');
