@@ -15,8 +15,9 @@ class SyncProbeActivity : Activity() {
         }.start()
     }
     private suspend fun probe() {
+        checkLocalMigration()
         val base = "http://10.0.2.2:3001"
-        val catalog = CatalogApi(base, true)
+        val catalog = CatalogApi(base, true) { "test-a" }
         val item = catalog.list("").items.first()
         val topic = catalog.detail(item.id).sections.first().topics.first()
         val api = SyncApi(base, true)
@@ -53,5 +54,41 @@ class SyncProbeActivity : Activity() {
         check(!store.list(a, "favorites").single().value)
         store.close()
         deleteDatabase(db)
+    }
+
+    // Exercise the real Android SQLite driver, including a pending conflict from version 1.
+    private fun checkLocalMigration() {
+        val name = "radar-probe-migration.db"
+        val uid = "probe"
+        val id = java.util.UUID.randomUUID().toString()
+        val other = java.util.UUID.randomUUID().toString()
+        deleteDatabase(name)
+        openOrCreateDatabase(name, MODE_PRIVATE, null).use { db ->
+            db.execSQL("""CREATE TABLE state (
+                uid TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, value INTEGER NOT NULL,
+                version INTEGER NOT NULL, dirty INTEGER NOT NULL, revision INTEGER NOT NULL,
+                conflict_value INTEGER, conflict_version INTEGER, PRIMARY KEY(uid,kind,id))""")
+            db.execSQL("INSERT INTO state VALUES (?, 'progress', ?, 1, 2, 1, 3, 0, 4)", arrayOf(uid, id))
+            db.version = 1
+        }
+        val store = SyncStore(this, name)
+        try {
+            val legacy = store.list(uid, "progress").single()
+            check(legacy.label == null && legacy.dirty && legacy.conflict == ServerValue(id, false, 4))
+            store.edit(uid, "progress", id, false)
+            store.edit(uid, "progress", id, true, "Edital A · Português · Verbos")
+            val batch = listOf(ServerValue(id, false, 4), ServerValue(other, true, 2))
+            store.pullPage(uid, "progress", batch)
+            val rows = store.list(uid, "progress")
+            check(rows.size == 2 && rows.single { it.id == other }.version == 2)
+            check(rows.single { it.id == id }.let { it.dirty && it.label == "Edital A · Português · Verbos" })
+            store.writableDatabase.execSQL("""CREATE TRIGGER reject_rewrite BEFORE INSERT ON state
+                BEGIN SELECT RAISE(ABORT, 'unexpected rewrite'); END""")
+            store.pullPage(uid, "progress", batch)
+            check(store.list(uid, "progress") == rows)
+        } finally {
+            store.close()
+            deleteDatabase(name)
+        }
     }
 }

@@ -6,7 +6,9 @@ import Foundation
         precondition(SyncAPI(raw: "https://example.com/prefix") == nil)
         let api = SyncAPI(raw: "http://127.0.0.1:3001")!
         let id = CommandLine.arguments[1]
-        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:3001/v1/opportunities/\(id)")!)
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:3001/v1/opportunities/\(id)")!)
+        request.setValue("Bearer test-a", forHTTPHeaderField: "Authorization")
+        let (data, _) = try await URLSession.shared.data(for: request)
         let object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         let section = (object["sections"] as! [[String: Any]])[0]
         let topic = ((section["topics"] as! [[String: Any]])[0]["id"] as! String)

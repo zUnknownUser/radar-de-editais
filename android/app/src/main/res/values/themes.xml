@@ -1,0 +1,13 @@
+<resources>
+    <color name="radar_launch">#063E44</color>
+    <style name="Theme.Radar.Base" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/radar_launch</item>
+        <item name="android:colorPrimary">@color/radar_launch</item>
+        <item name="android:colorPrimaryDark">@color/radar_launch</item>
+        <item name="android:colorAccent">#006B62</item>
+        <item name="android:statusBarColor">@color/radar_launch</item>
+        <item name="android:navigationBarColor">@color/radar_launch</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="Theme.Radar" parent="Theme.Radar.Base" />
+</resources>
