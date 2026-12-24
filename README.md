@@ -32,5 +32,5 @@ O teste cria um banco temporario com nome aleatorio a partir de `template0`, exe
 
 ## Testes locais de clientes
 - Android: com o SDK configurado em `ANDROID_HOME`, execute `(cd android && ./gradlew testDebugUnitTest --offline)`. O modo offline requer dependencias ja em cache; sao testes unitarios, nao testes de interface. O catálogo é testado com JSON sintético na JVM usando org.json apenas no teste; isso não valida a rede nem o parser do dispositivo.
-- Swift: em macOS com Xcode selecionado, execute `sh Tests/run-swift-smokes.sh`. Ele compila e roda cinco verificacoes autonomas de modelo, persistencia, conta e troca de sessao usando doubles, em arquivos temporarios.
+- Swift: em macOS com Xcode selecionado, execute `sh Tests/run-swift-smokes.sh`. Ele compila e roda seis verificacoes autonomas de modelo, persistencia, conta, troca de sessao e retry de sincronizacao usando doubles, em arquivos temporarios.
 Esses testes nao validam Firebase real, API implantada, interface em simulador/dispositivo ou acessibilidade. Os smokes de integracao que usam API requerem servidor de teste e dados isolados; nunca os aponte para producao.
