@@ -29,3 +29,8 @@ Veja `MAPA.md` e `backend/EDITORIAL.md` para contexto e fluxo editorial. Publica
 O teste `backend/test/migrate.test.js` e opcional: sem `MIGRATION_TEST_ADMIN_URL` ele e ignorado. Em um servidor PostgreSQL dedicado e isolado de testes, a URL deve apontar para `127.0.0.1` e para o banco `postgres`, sem parametros, com um usuario que possa criar bancos. Nunca use dados de producao.
 
 O teste cria um banco temporario com nome aleatorio a partir de `template0`, executa migracoes em concorrencia, verifica repeticao, divergencia de hash e rollback de falha e remove esse banco ao terminar. Uma interrupcao abrupta pode deixar o banco temporario para limpeza manual. Em `backend/`, configure a URL no ambiente e execute `node --test test/migrate.test.js`; nao registre credenciais no repositorio.
+
+## Testes locais de clientes
+- Android: com o SDK configurado em `ANDROID_HOME`, execute `(cd android && ./gradlew testDebugUnitTest --offline)`. O modo offline requer dependencias ja em cache; sao testes unitarios, nao testes de interface.
+- Swift: em macOS com Xcode selecionado, execute `sh Tests/run-swift-smokes.sh`. Ele compila e roda cinco verificacoes autonomas de modelo, persistencia, conta e troca de sessao usando doubles, em arquivos temporarios.
+Esses testes nao validam Firebase real, API implantada, interface em simulador/dispositivo ou acessibilidade. Os smokes de integracao que usam API requerem servidor de teste e dados isolados; nunca os aponte para producao.
