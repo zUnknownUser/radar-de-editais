@@ -7,9 +7,9 @@ const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { Pool } = require('pg');
 const { PDFDocument } = require('pdf-lib');
-const { runOne } = require('../src/monitor');
-const { listPending, show, page } = require('../src/monitor-queue');
-const { createDraft, inspectDraft, transition } = require('../src/editorial');
+const { runOne } = require('../src/monitor/monitor');
+const { listPending, show, page } = require('../src/monitor/monitor-queue');
+const { createDraft, inspectDraft, transition } = require('../src/editorial/editorial');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 test('synthetic monitor discovery supports manual editorial handoff without automatic publication', { skip: db !== local }, async () => {
@@ -22,8 +22,10 @@ test('synthetic monitor discovery supports manual editorial handoff without auto
     created = true;
     pool = new Pool({ connectionString: db, options: `-c search_path=${schema},public` });
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'radar-handoff-test-'));
-    for (const file of ['001_initial.sql', '002_ingestion.sql', '003_editorial.sql', '004_editorial_events.sql', '005_monitor.sql', '006_monitor_url_immutable.sql']) {
-      await pool.query(await fs.readFile(path.join(__dirname, '..', 'migrations', file), 'utf8'));
+    const dirMigrations = path.join(__dirname, '..', 'migrations');
+    const migrations = (await fs.readdir(dirMigrations)).filter(file => /^\d+.*\.sql$/.test(file)).sort();
+    for (const file of migrations) {
+      await pool.query(await fs.readFile(path.join(dirMigrations, file), 'utf8'));
     }
     const url = 'https://example.org/synthetic.pdf';
     await pool.query('INSERT INTO monitored_sources(url,allowed_host,enabled,interval_seconds) VALUES($1,$2,true,300)', [url, 'example.org']);
@@ -45,7 +47,9 @@ test('synthetic monitor discovery supports manual editorial handoff without auto
     assert.match(extracted.text, /Synthetic notice for testing/);
     assert.equal(extracted.truncated, false);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM opportunities')).rows[0].n, 0);
-    const input = { title: 'Synthetic notice', organization: 'Test organization', area: 'Test', sourcePage: 1, sections: [{ title: 'Section', topics: [{ title: 'Topic', pageStart: 1, pageEnd: 1 }] }] };
+    const input = { title: 'Synthetic notice', organization: 'Test organization', area: 'Test',
+      board: 'Test board', uf: 'DF', registrationStart: '2028-02-29', registrationEnd: '2028-03-01',
+      sourcePage: 1, sections: [{ title: 'Section', topics: [{ title: 'Topic', pageStart: 1, pageEnd: 1 }] }] };
     const draft = await createDraft(pool, detail.run_id, 'fixture-editor', input);
     assert.equal(draft.reused, false);
     const replay = await createDraft(pool, detail.run_id, 'fixture-editor', input);
@@ -55,6 +59,7 @@ test('synthetic monitor discovery supports manual editorial handoff without auto
     assert.equal(snapshot.status, 'draft');
     assert.equal(snapshot.content.run_id, detail.run_id);
     assert.equal(snapshot.content.sha256, hash);
+    for (const key of ['board','uf','registrationStart','registrationEnd']) assert.equal(snapshot.content[key], input[key]);
     await assert.rejects(transition(pool, draft.id, 'draft', 'published', 'fixture-reviewer', snapshot.digest), /INVALID_TRANSITION/);
     await transition(pool, draft.id, 'draft', 'reviewed', 'fixture-reviewer', snapshot.digest);
     assert.equal((await inspectDraft(pool, draft.id)).status, 'reviewed');

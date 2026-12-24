@@ -3,7 +3,7 @@ const { Pool } = require('pg');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { sourceUrl } = require('./fetch');
+const { sourceUrl } = require('../ingestion/fetch');
 const { runOne } = require('./monitor');
 
 function config(env) {

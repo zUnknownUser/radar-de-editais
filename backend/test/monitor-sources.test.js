@@ -6,8 +6,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Pool } = require('pg');
 const { execFileSync } = require('node:child_process');
-const { validate, register, setEnabled } = require('../src/monitor-sources');
-const { claim, complete } = require('../src/monitor');
+const { validate, register, setEnabled } = require('../src/monitor/monitor-sources');
+const { claim, complete } = require('../src/monitor/monitor');
 test('source registration validation', () => {
   assert.deepEqual(validate('https://example.org/file.pdf', 'example.org', 300), { url: 'https://example.org/file.pdf', host: 'example.org' });
   for (const url of ['http://example.org/a', 'https://user@example.org/a', 'https://example.org/a?key=x', 'https://example.org/a#x', 'https://example.org:444/a', 'https://127.0.0.1/a']) assert.throws(() => validate(url, 'example.org', 300));
@@ -47,7 +47,7 @@ test('disabled registration, lease invalidation and safe reactivation', { skip: 
     assert.equal((await pool.query('SELECT enabled FROM monitored_sources WHERE id=$1', [legacy.id])).rows[0].enabled, false);
 
     const env = { PATH: process.env.PATH, DATABASE_URL: db, PGOPTIONS: `-c search_path=${schema},public` };
-    const script = path.join(__dirname, '../src/monitor-sources-cli.js');
+    const script = path.join(__dirname, '../src/monitor/monitor-sources-cli.js');
     const call = (...args) => JSON.parse(execFileSync(process.execPath, [script, ...args], { env, encoding: 'utf8' }));
     assert.ok(call('list').some(item => item.id === source.id));
     const cliSource = call('register', 'https://example.org/cli.pdf', 'example.org', '86400');

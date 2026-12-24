@@ -22,14 +22,14 @@ test('CLI archives original before idempotent ingestion, fails closed on corrupt
   try {
     const doc = await PDFDocument.create(); doc.addPage().drawText('Teste ficticio');
     const data = Buffer.from(await doc.save()); await fs.writeFile(file, data);
-    const first = JSON.parse((await run(process.execPath, ['src/ingest-cli.js', url, file], { env })).stdout);
+    const first = JSON.parse((await run(process.execPath, ['src/ingestion/ingest-cli.js', url, file], { env })).stdout);
     assert.equal(first.archiveCreated, true); assert.equal(first.reused, false);
     assert.deepEqual(await fs.readFile(first.archiveFile), data);
-    const second = JSON.parse((await run(process.execPath, ['src/ingest-cli.js', url, file], { env })).stdout);
+    const second = JSON.parse((await run(process.execPath, ['src/ingestion/ingest-cli.js', url, file], { env })).stdout);
     assert.equal(second.archiveCreated, false); assert.equal(second.reused, true);
     assert.equal(second.runId, first.runId); assert.equal(second.sha256, first.sha256);
     await fs.writeFile(first.archiveFile, Buffer.alloc(data.length));
-    await assert.rejects(run(process.execPath, ['src/ingest-cli.js', url, file], { env }), /ARCHIVE_MISMATCH/);
+    await assert.rejects(run(process.execPath, ['src/ingestion/ingest-cli.js', url, file], { env }), /ARCHIVE_MISMATCH/);
     const rows = await pool.query('SELECT count(*)::int AS n FROM ingestion_runs WHERE url=$1', [url]);
     assert.equal(rows.rows[0].n, 1);
   } finally {

@@ -1,5 +1,5 @@
 'use strict';
-const { sourceUrl } = require('./fetch');
+const { sourceUrl } = require('../ingestion/fetch');
 function validate(raw, host, interval) {
   if (typeof raw !== 'string' || typeof host !== 'string' || host !== host.toLowerCase()) throw new Error('SOURCE_URL');
   if (raw !== raw.trim() || /[\x00-\x1f\x7f?#]/.test(raw)) throw new Error('SOURCE_URL');

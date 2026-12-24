@@ -21,7 +21,7 @@ test('worker process schedules a denied source and shuts down cleanly', { skip: 
       await pool.query(await fs.readFile(path.join(__dirname, '../migrations', file), 'utf8'));
     }
     const source = await pool.query("INSERT INTO monitored_sources(url,allowed_host,enabled,interval_seconds) VALUES('https://example.org/fake.pdf','example.org',true,300) RETURNING id");
-    child = spawn(process.execPath, [path.join(__dirname, '../src/monitor-worker.js')], {
+    child = spawn(process.execPath, [path.join(__dirname, '../src/monitor/monitor-worker.js')], {
       env: { ...process.env, DATABASE_URL: db, PGOPTIONS: `-c search_path=${schema},public`, RADAR_PDF_ARCHIVE: dir, RADAR_MONITOR_HOSTS: 'allowed.example' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

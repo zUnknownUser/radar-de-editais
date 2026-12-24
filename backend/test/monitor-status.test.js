@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { Pool } = require('pg');
-const { snapshot } = require('../src/monitor-status');
+const { snapshot } = require('../src/monitor/monitor-status');
 const exec = promisify(execFile);
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
@@ -46,13 +46,13 @@ test('status is a read-only aggregate snapshot, not a worker health assertion', 
     assert.equal(new Date(result.sources.most_recent_completed_check_at).getTime(), expectedChecked.getTime());
     assert.equal(new Date(result.discoveries.oldest_pending_at).getTime(), expectedPending.getTime());
     assert.ok(result.as_of >= expectedDue);
-    const output = await exec(process.execPath, ['src/monitor-status-cli.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: db, PGOPTIONS: `-c search_path=${schema},public` } });
+    const output = await exec(process.execPath, ['src/monitor/monitor-status-cli.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: db, PGOPTIONS: `-c search_path=${schema},public` } });
     const json = JSON.parse(output.stdout);
     assert.equal(json.sources.claimable_due, '2'); assert.equal(json.discoveries.pending, '2');
     for (const secret of [url, sha, rows[0].id]) assert.ok(!output.stdout.includes(secret));
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM monitor_discoveries')).rows[0].n, 4);
-    await assert.rejects(exec(process.execPath, ['src/monitor-status-cli.js', 'unexpected'], { cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: db } }), error => !error.stderr.includes(db) && error.stderr.includes('Status unavailable'));
-    await assert.rejects(exec(process.execPath, ['src/monitor-status-cli.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: 'postgres://private_user:secret_fake@127.0.0.1:1/no_db' } }), error => !error.stderr.includes('secret_fake') && !error.stderr.includes('private_user') && error.stderr.includes('Status unavailable'));
+    await assert.rejects(exec(process.execPath, ['src/monitor/monitor-status-cli.js', 'unexpected'], { cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: db } }), error => !error.stderr.includes(db) && error.stderr.includes('Status unavailable'));
+    await assert.rejects(exec(process.execPath, ['src/monitor/monitor-status-cli.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: 'postgres://private_user:secret_fake@127.0.0.1:1/no_db' } }), error => !error.stderr.includes('secret_fake') && !error.stderr.includes('private_user') && error.stderr.includes('Status unavailable'));
   } finally {
     if (pool) await pool.end();
     if (created) await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

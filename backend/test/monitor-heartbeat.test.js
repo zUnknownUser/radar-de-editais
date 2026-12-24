@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
-const { startHeartbeat } = require('../src/monitor-heartbeat');
+const { startHeartbeat } = require('../src/monitor/monitor-heartbeat');
 test('heartbeat serializes renewal and stop joins an in-flight call', async () => {
   let called, release, calls = 0, stopped = false;
   const started = new Promise(resolve => { called = resolve; });

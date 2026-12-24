@@ -1,8 +1,8 @@
 'use strict';
 const { randomUUID, createHash } = require('node:crypto');
-const { sourceUrl, fetchPdf } = require('./fetch');
-const { archivePdf } = require('./archive');
-const { ingestPdf } = require('./ingest');
+const { sourceUrl, fetchPdf } = require('../ingestion/fetch');
+const { archivePdf } = require('../ingestion/archive');
+const { ingestPdf } = require('../ingestion/ingest');
 const { startHeartbeat } = require('./monitor-heartbeat');
 async function claim(pool) {
   const token = randomUUID();
@@ -46,12 +46,20 @@ async function completeInTransaction(client, source, sha, runId) {
   if (!updated.rowCount) return false;
   if (runId) {
     const discovery = await client.query(`
-      INSERT INTO monitor_discoveries(source_id, sha256, run_id)
-      SELECT s.id, $3, r.id FROM monitored_sources s JOIN ingestion_runs r ON r.url=s.url
+      INSERT INTO monitor_discoveries(source_id, sha256, run_id, first_seen_at, last_seen_at)
+      SELECT s.id, $3, r.id, s.last_checked_at, s.last_checked_at
+      FROM monitored_sources s JOIN ingestion_runs r ON r.url=s.url
+      JOIN source_documents d ON d.id=r.source_id AND d.url=r.url AND d.sha256=r.sha256
       WHERE s.id=$1 AND r.id=$2 AND r.sha256=$3 AND r.status='complete'
-      ON CONFLICT(source_id, sha256) DO UPDATE SET last_seen_at=clock_timestamp() RETURNING id`,
+      ON CONFLICT(source_id, sha256) DO UPDATE SET last_seen_at=EXCLUDED.last_seen_at RETURNING id`,
       [source.id, runId, sha]);
     if (discovery.rowCount !== 1) throw new Error('MONITOR_RUN_MISMATCH');
+  } else {
+    // An unchanged download is still a sighting. Preserve the original run and review.
+    await client.query(`
+      UPDATE monitor_discoveries d SET last_seen_at=s.last_checked_at
+      FROM monitored_sources s WHERE s.id=$1 AND d.source_id=s.id AND d.sha256=$2`,
+      [source.id, sha]);
   }
   return true;
 }

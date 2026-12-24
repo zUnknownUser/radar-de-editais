@@ -6,7 +6,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { Pool } = require('pg');
-const { listPending, show, page } = require('../src/monitor-queue');
+const { listPending, show, page } = require('../src/monitor/monitor-queue');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 test('read-only discovery queue with cursors and bounded page text', { skip: db !== local }, async () => {
@@ -57,7 +57,7 @@ test('read-only discovery queue with cursors and bounded page text', { skip: db 
     await assert.rejects(listPending(pool, 'bad'), /QUEUE_ID/);
     await assert.rejects(page(pool, ids[0], 0), /QUEUE_PAGE/);
     const env = { PATH: process.env.PATH, DATABASE_URL: db, PGOPTIONS: `-c search_path=${schema},public` };
-    const cli = path.join(__dirname, '../src/monitor-queue-cli.js');
+    const cli = path.join(__dirname, '../src/monitor/monitor-queue-cli.js');
     const call = (...args) => JSON.parse(execFileSync(process.execPath, [cli,...args], { env, encoding: 'utf8' }));
     assert.equal(call('show', ids[0]).run_id, firstRun);
     assert.equal(call('page', ids[0], '1').truncated, true);

@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Pool } = require('pg');
-const { transition } = require('../src/monitor-review');
+const { transition } = require('../src/monitor/monitor-review');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 test('review decisions are serialized, idempotent and audited without publishing', { skip: db !== local }, async () => {

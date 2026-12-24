@@ -16,7 +16,7 @@ function setup() {
     transition: async input => { calls.push(['transition', input]); return { state: input.to }; }
   };
   const verify = async token => {
-    if (token === 'revoked') throw new Error('revoked');
+    if (token === 'revoked') throw Object.assign(new Error('revoked'), { code: 'auth/id-token-revoked' });
     if (token === 'baduid') return { uid: ' ', radar_monitor_reviewer: true };
     if (token === 'inherited') return Object.assign(Object.create({ radar_monitor_reviewer: true }), { uid: 'u' });
     return { uid: 'reviewer-1', radar_monitor_reviewer: token === 'good' ? true : 'true' };
@@ -62,7 +62,7 @@ test('auth, strict schemas, actor derivation, reads and error mapping', async ()
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Pool } = require('pg');
-const { monitorReviewStore } = require('../src/monitor-review-store');
+const { monitorReviewStore } = require('../src/monitor/monitor-review-store');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 test('review HTTP adapter uses isolated database and records verified actor', { skip: db !== local }, async () => {
@@ -82,7 +82,7 @@ test('review HTTP adapter uses isolated database and records verified actor', { 
     await pool.query("INSERT INTO ingested_pages(run_id,page_number,text_content,has_text) VALUES($1,1,'fixture text',true)", [run]);
     const discovery = (await pool.query('INSERT INTO monitor_discoveries(source_id,sha256,run_id) VALUES($1,$2,$3) RETURNING id', [source, sha256, run])).rows[0].id;
     app = createApp({ repo: {}, verify: async token => {
-      if (token !== 'good') throw new Error('invalid token');
+      if (token !== 'good') throw Object.assign(new Error('invalid token'), { code: 'auth/invalid-id-token' });
       return { uid: 'verified-uid', radar_monitor_reviewer: true };
     }, monitorReviewStore: monitorReviewStore(pool) });
     let res = await app.inject({ method: 'GET', url: base, headers });

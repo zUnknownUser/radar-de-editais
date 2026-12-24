@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { PDFDocument } = require('pdf-lib');
-const { archivePdf, MAX_BYTES } = require('../src/archive');
+const { archivePdf, MAX_BYTES } = require('../src/ingestion/archive');
 test('archive is content-addressed, concurrent and rejects corruption', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'radar-archive-test-'));
   try {

@@ -1,4 +1,5 @@
 'use strict';
+const { verifiedSession } = require('./auth');
 const uuid = { type: 'string', pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' };
 const idParams = { type: 'object', additionalProperties: false, required: ['id'], properties: { id: uuid } };
 const body = { type: 'object', additionalProperties: false, required: ['requestId', 'from', 'to', 'sha256', 'reason'], properties: {
@@ -11,12 +12,9 @@ function registerMonitorReviewRoutes(app, { verify, store }) {
   if (typeof verify !== 'function' || !store || !['listPending', 'show', 'page', 'transition'].every(k => typeof store[k] === 'function')) throw new Error('MONITOR_REVIEW_CONFIG');
   app.decorateRequest('reviewActor', null);
   async function authorize(req, reply) {
-    reply.header('Cache-Control', 'no-store');
-    const match = /^Bearer ([^\s]+)$/.exec(req.headers.authorization || '');
-    if (!match) return reply.code(401).send({ error: 'unauthorized' });
-    let token;
-    try { token = await verify(match[1]); } catch (_) { return reply.code(401).send({ error: 'unauthorized' }); }
-    if (!token || typeof token.uid !== 'string' || !token.uid || token.uid.length > 128 || token.uid.trim() !== token.uid || /[\u0000-\u001f\u007f]/.test(token.uid)) return reply.code(401).send({ error: 'unauthorized' });
+    const token = await verifiedSession(req, reply, verify);
+    if (!token) return reply;
+    if (token.uid.trim() !== token.uid || /[\u0000-\u001f\u007f]/.test(token.uid)) return reply.code(401).send({ error: 'unauthorized' });
     if (!Object.prototype.hasOwnProperty.call(token, 'radar_monitor_reviewer') || token.radar_monitor_reviewer !== true) return reply.code(403).send({ error: 'forbidden' });
     req.reviewActor = token.uid;
   }

@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Pool } = require('pg');
 const { PDFDocument } = require('pdf-lib');
-const { claim, complete, fail, runOne } = require('../src/monitor');
+const { claim, complete, fail, runOne } = require('../src/monitor/monitor');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 test('monitor leases, retries, change detection and review queue', { skip: db !== local }, async () => {
@@ -46,7 +46,8 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     let discoveries = (await pool.query('SELECT * FROM monitor_discoveries WHERE source_id=$1', [id])).rows;
     assert.equal(discoveries.length, 1);
     assert.equal(discoveries[0].review_state, 'pending');
-    await pool.query("UPDATE monitor_discoveries SET review_state='reviewed' WHERE id=$1", [discoveries[0].id]);
+    await pool.query("UPDATE monitor_discoveries SET review_state='reviewed',first_seen_at=now()-interval '2 days',last_seen_at=now()-interval '1 day' WHERE id=$1", [discoveries[0].id]);
+    const prior = (await pool.query('SELECT * FROM monitor_discoveries WHERE id=$1', [discoveries[0].id])).rows[0];
     await due();
     let ingestCalls = 0;
     const guardedPool = {
@@ -64,6 +65,14 @@ test('monitor leases, retries, change detection and review queue', { skip: db !=
     };
     assert.equal((await runOne(guardedPool, options)).status, 'unchanged');
     assert.equal(ingestCalls, 0);
+    const seen = (await pool.query(`SELECT d.*, s.last_checked_at
+      FROM monitor_discoveries d JOIN monitored_sources s ON s.id=d.source_id
+      WHERE d.id=$1`, [prior.id])).rows[0];
+    assert.ok(seen.last_seen_at > prior.last_seen_at);
+    assert.deepEqual(seen.last_seen_at, seen.last_checked_at);
+    assert.deepEqual(seen.first_seen_at, prior.first_seen_at);
+    assert.equal(seen.run_id, prior.run_id);
+    assert.equal(seen.review_state, 'reviewed');
     const original = bytes;
     bytes = await makePdf('Segundo documento ficticio');
     await due();

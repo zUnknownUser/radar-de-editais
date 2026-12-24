@@ -78,7 +78,7 @@ test('versioned writes contend and HTTP scopes mock identities', { skip: db !== 
     const verify = async token => {
       if (token === 'a') return { uid: 'http-a' };
       if (token === 'b') return { uid: 'http-b' };
-      throw new Error('mock invalid token');
+      throw Object.assign(new Error('mock invalid token'), { code: 'auth/invalid-id-token' });
     };
     const app = createApp({ repo, verify });
     try {

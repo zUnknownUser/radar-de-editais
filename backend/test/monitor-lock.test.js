@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Pool } = require('pg');
-const { claim, complete, fail, renew } = require('../src/monitor');
+const { claim, complete, fail, renew } = require('../src/monitor/monitor');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));

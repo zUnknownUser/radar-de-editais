@@ -8,7 +8,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Pool } = require('pg');
 const { PDFDocument } = require('pdf-lib');
-const { runOne, renew } = require('../src/monitor');
+const { runOne, renew } = require('../src/monitor/monitor');
 const db = process.env.TEST_DATABASE_URL;
 const local = 'postgres://postgres:radar-test-only@127.0.0.1:55432/postgres';
 test('renewal supports acquisition and fails closed before ingestion', { skip: db !== local, timeout: 15000 }, async () => {
