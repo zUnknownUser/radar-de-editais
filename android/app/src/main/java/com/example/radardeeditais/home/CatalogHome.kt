@@ -34,6 +34,10 @@ internal fun CatalogHome(
     focus: Opportunity?,
     loadingProgress: Boolean,
     listState: LazyListState,
+    query: String,
+    onQuery: (String) -> Unit,
+    searchNote: String?,
+    onSearch: (String) -> Unit,
     onAccount: () -> Unit,
     onShowAll: (Boolean) -> Unit,
     onOpen: (Opportunity) -> Unit,
@@ -54,6 +58,19 @@ internal fun CatalogHome(
             Box(Modifier.fillMaxWidth().background(AccessPetroleum).clipToBounds(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
                     RadarMasthead(name, account, onAccount)
+                    if (account?.ready == true) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Qual concurso você procura?", Modifier.semantics { heading() },
+                                fontSize = 22.sp, lineHeight = 27.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            ContestSearchInput(query, onQuery, false) { onSearch(query) }
+                            if (searchNote != null) {
+                                Text(searchNote, color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+                            }
+                        }
+                    }
                     if (focus != null && account?.ready == true) {
                         HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = Color.White.copy(alpha = .18f))
                         RadarStudy(
@@ -96,7 +113,7 @@ internal fun CatalogHome(
         if (catalog.error != null && catalog.next == null) {
             item { CatalogMessage(catalog.error.orEmpty(), "Tentar novamente", onRetry) }
         } else if (focus == null && entries.isEmpty()) {
-            item { CatalogMessage(if (catalog.loading) "Carregando editais…" else "Nenhum edital disponível.") }
+            item { CatalogMessage(if (catalog.loading) "Carregando editais…" else "Nenhum edital publicado no catálogo.") }
         }
     }
 }

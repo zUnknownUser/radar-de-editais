@@ -17,7 +17,12 @@ Este repositório está em desenvolvimento. Build e testes locais não validam l
 ## Backend
 - `src/server.js` configura dependências; `src/app.js` compõe Fastify e registra rotas. `src/http` contém autenticação, schemas e adaptadores HTTP de catálogo, estado e revisão.
 - `src/ingestion` reúne aquisição, arquivo, extração e ingestão; `src/editorial` reúne transições editoriais; `src/monitor` reúne worker, fontes, fila e revisão. `src/repository.js` acessa os dados; `migrations` define o esquema.
+- `src/discovery` coleta retratos municipais e mantém tentativas, observações e triagem internas. Os adaptadores em `src/discovery/official` conferem os vínculos e a primeira página de PDFs de fontes específicas. O worker roda separado da API. A CLI de vínculo registra a associação conferida com um rascunho, sem publicar. Ver [descoberta](backend/DISCOVERY.md) e [edição](backend/EDITORIAL.md).
 - Interfaces HTTP recebem repositório e verificador por injeção. Catálogo, favoritos e progresso exigem um token Firebase verificado de uma conta não anônima. O monitor e a revisão não equivalem a publicação automática de conteúdo.
+
+## Busca por interesse
+
+A tela Radar existente inicia a ação no iOS e no Android. O estado da busca nas fontes tem ciclo de vida separado da lista filtrada e do estudo. O último termo e o ID recuperável pertencem à conta autenticada. A API usa `src/http/search-routes.js` e `src/search/store.js`. O consumidor `src/search/worker.js` reutiliza os locks, a agenda, as evidências e a preparação da descoberta. As rotas de provisórios não concedem acesso à API interna ou a páginas brutas. Consulte [contrato, limites e execução](backend/SEARCH.md).
 
 ## Verificações locais
 - iOS: `sh Tests/run-swift-smokes.sh` e build do scheme no Xcode para Simulator.

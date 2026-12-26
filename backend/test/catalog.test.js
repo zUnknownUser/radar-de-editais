@@ -110,3 +110,14 @@ test('legacy opportunity omits unavailable editorial metadata on list and detail
   assert.deepEqual(await repo.list('',20,0), [legacy]);
   assert.deepEqual(await repo.detail('old'), { ...legacy, sections: [] });
 });
+
+test('catalog list and count use the same phrase syntax for typographic quotes', async () => {
+  const queries = [];
+  const repo = repository({ async query(sql, values) {
+    queries.push(values[0]);
+    return { rows: [{ count: 0 }] };
+  } });
+  await repo.list('“Analista técnico” -estágio', 20, 0);
+  await repo.count('“Analista técnico” -estágio');
+  assert.deepEqual(queries, ['"Analista técnico" -estágio', '"Analista técnico" -estágio']);
+});

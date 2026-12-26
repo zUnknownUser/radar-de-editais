@@ -96,6 +96,118 @@ class CatalogApiTest {
         assertEquals(5, topic.pageEnd)
     }
 
+    @Test fun summaryOnlyRendersCitedFieldsAndValidCivilDates() {
+        val json = record().put("summary", JSONObject()
+            .put("role", JSONObject().put("value", "Professor").put("page", 1))
+            .put("salary", JSONObject().put("value", "R$ 4.000"))
+            .put("examDate", JSONObject().put("value", "2026-02-29").put("page", 2)))
+        assertEquals(OpportunitySummary(CitedValue("Professor", 1), null, null), api.parse(json, true).summary)
+        json.getJSONObject("summary").getJSONObject("examDate").put("value", "2028-02-29")
+        assertEquals("29/02/2028", api.parse(json, true).summary?.examDate?.value.formattedDate())
+    }
+
+    @Test fun searchResumesByIdAndRetainsInterestWhenTheJobExpires() = runBlocking {
+        val response = JSONObject().put("id", id).put("state", "running")
+            .put("sourcesTotal", 2).put("sourcesChecked", 1).put("sourcesCached", 1)
+            .put("expiresAt", "2099-08-07T10:20:30.777Z")
+        val latest = JSONObject().put("interest", "Universidade").put("job", response)
+        val restored = requireNotNull(parseLatestSearch(latest))
+        val updates = mutableListOf<SourceSearch>()
+        val refreshed = trackSourceSearch(restored.interest, restored.search.ticket, { error("Duplicated POST") },
+            { job -> assertEquals(id, job); parseSourceTicket(response.put("state", "partial")) }, updates::add)
+        assertTrue(refreshed)
+        assertFalse(updates.single().busy)
+        val expired = parseLatestSearch(latest.put("job", JSONObject.NULL))
+        assertEquals("Universidade", expired?.interest)
+        assertEquals(SEARCH_EXPIRED, expired?.search?.error)
+        assertNull(parseLatestSearch(latest.put("interest", JSONObject.NULL)))
+        assertFalse(trackSourceSearch(restored.interest, restored.search.ticket, { error("Duplicated POST") },
+            { throw SyncHttp(404) }, updates::add))
+        assertEquals(SEARCH_EXPIRED, updates.last().error)
+        assertTrue(parseSourceTicket(response.put("expiresAt", "2000-01-01T00:00:00.000Z")).expired())
+        assertThrows(IllegalArgumentException::class.java) { parseSourceTicket(response.put("sourcesCached", 2)) }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { api.startSearch("  ") } }
+        Unit
+    }
+
+    @Test fun slowRenewalWaitsPastTheFirstMinuteAndEditsDiscardResponses() = runBlocking {
+        val expired = LatestSearch("Universidade", SourceSearch(error = SEARCH_EXPIRED))
+        val queued = LatestSearch("Universidade", SourceSearch(SourceTicket(id, SearchPhase.Queued, 0, 2, 0, null)))
+        val completed = LatestSearch("Universidade", SourceSearch(SourceTicket(id, SearchPhase.Complete, 2, 2, 2, null)))
+        val replies = listOf(expired, expired, queued, queued, completed).iterator()
+        val waits = mutableListOf<Long>()
+        val applied = mutableListOf<LatestSearch?>()
+        observeLatestSourceInterest(true, { true }, { replies.next() }, {
+            applied.add(it)
+            it != completed
+        }, { waits.add(it) })
+        assertEquals(completed, applied.last())
+        assertEquals(listOf(60_000L, 120_000L, 240_000L, 240_000L), waits)
+        var active = true
+        observeLatestSourceInterest(true, { active }, { active = false; completed }, { error("Stale response") })
+        val changes = mutableListOf<SourceSearch>()
+        trackSourceSearch("Universidade", queued.search.ticket, { error("Duplicate POST") },
+            { error("Background GET") }, changes::add, canPoll = { false })
+        assertTrue(changes.single().needsReconciliation)
+        assertFalse(changes.single().busy)
+    }
+
+    @Test fun provisionalPagesRejectUnapprovedSourcesAndRetryOnlyFailedPage() = runBlocking {
+        val source = JSONObject().put("sha256", "a".repeat(64)).put("page", 1)
+            .put("url", "https://concursos.ufopa.edu.br/concursos/publicacoes/7/download/")
+        val item = JSONObject().put("id", "a".repeat(64)).put("title", "Professor").put("organization", "Exemplo")
+            .put("reviewStatus", "unreviewed")
+            .put("notice", "7/2026").put("source", source).put("laterPublication", true).put("evidence", JSONArray())
+        val page = JSONObject().put("items", JSONArray().put(item)).put("nextOffset", 1)
+        val requests = mutableListOf<Int>()
+        val state = SourceDocuments { offset ->
+            requests.add(offset)
+            when (requests.size) {
+                1 -> parseSourcePage(page, offset)
+                2 -> throw SyncHttp(503)
+                else -> SourcePage(emptyList(), null)
+            }
+        }
+        state.loadRequested()
+        state.requestNext()
+        state.loadRequested()
+        assertTrue(state.items.single().laterPublication)
+        assertNotNull(state.error)
+        state.requestNext()
+        state.loadRequested()
+        assertNull(state.error)
+        assertEquals(listOf(0, 1, 1), requests)
+        val expired = SourceDocuments { offset -> if (offset == 0) parseSourcePage(page, offset) else throw SyncHttp(404) }
+        expired.loadRequested()
+        expired.requestNext()
+        expired.loadRequested()
+        assertTrue(expired.expired && expired.items.isEmpty())
+        val origin = "https://concursos.ufopa.edu.br/concursos/"
+        item.put("observedAt", "2026-12-26T10:20:30.123Z").put("originUrl", origin)
+        item.put("publishedOn", "2026-04-05")
+        val document = parseSourcePage(page, 0).items.single()
+        assertEquals("05/04/2026", document.publishedOn.formattedDate())
+        assertEquals(origin, document.originUrl)
+        assertNotNull(document.observedAt)
+        item.put("publishedOn", "2026-02-29")
+        assertThrows(IllegalArgumentException::class.java) { parseSourcePage(page, 0) }
+        item.remove("publishedOn")
+        item.put("originUrl", "https://www.gov.br/concursos/")
+        assertThrows(IllegalArgumentException::class.java) { parseSourcePage(page, 0) }
+        item.put("originUrl", origin).put("observedAt", "2026-12-26")
+        assertThrows(IllegalArgumentException::class.java) { parseSourcePage(page, 0) }
+        item.remove("observedAt")
+        item.remove("originUrl")
+        item.put("reviewStatus", "published")
+        assertThrows(IllegalArgumentException::class.java) { parseSourcePage(page, 0) }
+        item.put("reviewStatus", "unreviewed").put("id", "b".repeat(64))
+        assertThrows(IllegalArgumentException::class.java) { parseSourcePage(page, 0) }
+        item.put("id", "a".repeat(64))
+        source.put("url", "https://www.gov.br.example.org/edital.pdf")
+        assertThrows(IllegalArgumentException::class.java) { parseSourcePage(page, 0) }
+        Unit
+    }
+
     @Test fun optionalRegistrationIsParsedForListAndDetailWithoutInventingMissingDates() {
         val json = record().put("board", "FUB").put("uf", "BR")
             .put("registrationStart", "2027-04-05").put("registrationEnd", "2027-05-12")

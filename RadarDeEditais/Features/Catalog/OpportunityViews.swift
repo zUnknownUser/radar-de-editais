@@ -27,6 +27,10 @@ struct DetailView: View {
                     .frame(maxWidth: .infinity)
                     .background(alignment: .top) { AccessColors.petroleum.frame(height: 40) }
 
+                if let summary = item.citedSummary {
+                    citedSummary(summary)
+                }
+
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Conteúdo do edital").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     Text(item.topicCount > 0 ? "Marque os tópicos que já estudou." : "Este edital ainda não tem tópicos.")
@@ -46,6 +50,29 @@ struct DetailView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(colors.ink)
+    }
+
+    private func citedSummary(_ summary: CitedSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Resumo do edital").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if let role = summary.role { fact("Cargo", role) }
+            if let salary = summary.salary { fact("Remuneração", salary) }
+            if let exam = summary.examDate {
+                fact("Data da prova", exam, display: exam.value.split(separator: "-").reversed().joined(separator: "/"))
+            }
+        }
+        .textSelection(.enabled)
+        .padding(.horizontal, 24).padding(.top, 26)
+        .frame(maxWidth: 640, alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func fact(_ title: String, _ source: CitedSummary.Fact, display: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(title) · PDF, pág. \(source.page)").font(.subheadline.weight(.semibold)).foregroundStyle(colors.link)
+            Text(verbatim: display ?? source.value)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var header: some View {

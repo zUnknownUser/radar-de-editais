@@ -15,8 +15,14 @@ struct RadarHome: View {
     let canEdit: Bool
     let showAccount: () -> Void
     let search: (Bool) -> Void
+    @Binding var interest: String
+    let searchStatus: CatalogInterestStatus?
+    let showSearch: () -> Void
+    let submit: (String) -> Void
     let open: (Opportunity) -> Void
     let loadPage: () -> Void
+    @State private var invalidInterest = false
+    @FocusState private var editingInterest: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 28
 
@@ -25,6 +31,7 @@ struct RadarHome: View {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                    interestField
                     if let focus {
                         Divider().overlay(Color.white.opacity(0.18))
                         currentStudy(focus)
@@ -40,7 +47,7 @@ struct RadarHome: View {
                     if let focus {
                         otherOpportunities(excluding: focus.id)
                     } else if !catalog.loading && catalog.errorMessage == nil {
-                        Text("Nenhum edital disponível").font(.headline).foregroundStyle(colors.ink)
+                        Text("Nenhum edital publicado no catálogo.").font(.headline).foregroundStyle(colors.ink)
                             .padding(.vertical, 32)
                     }
                     if catalog.loading || catalog.errorMessage != nil {
@@ -53,6 +60,41 @@ struct RadarHome: View {
             .padding(.bottom, 20)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .onDisappear { editingInterest = false }
+    }
+
+    private var interestField: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Qual concurso você procura?")
+                .font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            CatalogSearchField(colors: colors, prompt: "Concurso, cargo ou órgão", text: $interest,
+                               typing: $editingInterest, submit: {
+                let term = interest.trimmingCharacters(in: .whitespacesAndNewlines)
+                invalidInterest = !CatalogSearchJob.validTerm(term)
+                if !invalidInterest { submit(term) }
+            })
+            .onChange(of: interest) { invalidInterest = false }
+            if let searchStatus, !invalidInterest {
+                Text(searchStatus.message).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                Button(searchStatus.expired ? "Buscar novamente" : "Ver busca") {
+                    editingInterest = false
+                    if searchStatus.expired {
+                        submit(interest.trimmingCharacters(in: .whitespacesAndNewlines))
+                    } else {
+                        showSearch()
+                    }
+                }
+                .buttonStyle(.plain).font(.subheadline.bold()).foregroundStyle(AccessColors.mint).frame(minHeight: 44)
+            } else {
+                Text(invalidInterest
+                     ? "Digite de 2 a 100 caracteres, incluindo uma letra ou um número."
+                     : "A busca consulta as fontes cadastradas. A cobertura ainda é limitada.")
+                    .font(.footnote).foregroundStyle(.white.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 8).padding(.bottom, 20)
     }
 
     private var header: some View {

@@ -3,9 +3,15 @@ import SwiftUI
 
 private enum CatalogTab: Hashable { case radar, search, detail }
 
+private struct InterestLookup: Equatable {
+    let tab: CatalogTab
+    let active: Bool
+    let reconciling: Bool
+}
+
 // A distinct request lets a retry rerun the same query without resetting a later page.
 private struct CatalogRequest: Equatable {
-    enum Action: Equatable { case initial, retry, more }
+    enum Action: Equatable { case initial, retry, more, reconcile }
     let id = UUID()
     var term = ""
     var filters = CatalogFilters()
@@ -21,6 +27,7 @@ private struct FocusRequest: Equatable {
 struct RemoteCatalogBody: View {
     @EnvironmentObject private var feedback: RadarFeedback
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
     @Binding var favorites: Set<String>
     @Binding var completed: Set<String>
     private let api: CatalogAPI
@@ -32,6 +39,10 @@ struct RemoteCatalogBody: View {
     @State private var showingAccount = false
     @State private var opened: Opportunity?
     @State private var query = ""
+    @State private var homeTerm = ""
+    @State private var mayRestoreInterest = true
+    @State private var interestRevision = UUID()
+    @StateObject private var interest = CatalogInterestInteractor()
     @State private var savedSearchItems: [Opportunity] = []
     @State private var onlyFavorites = false
     @StateObject private var saved = SavedCatalogInteractor()
@@ -84,6 +95,12 @@ struct RemoteCatalogBody: View {
     }
     private var activeSearch: CatalogRequest? {
         searchRequest.filtered && !onlyFavorites ? searchRequest : nil
+    }
+    private var activeDocuments: DocumentPageRequest? {
+        canObserveInterest && searchRequest.filters.isEmpty ? interest.documentRequest : nil
+    }
+    private var canObserveInterest: Bool {
+        phase == .active && tab != .detail && !onlyFavorites && !showingAccount
     }
     private var savedRequest: SavedCatalogRequest {
         SavedCatalogRequest(ids: favorites, revision: savedRevision)
@@ -173,6 +190,16 @@ struct RemoteCatalogBody: View {
                 if current != .detail { feedback.dismissIfVisible(.detailFailed) }
                 if current == .detail || searchRequest.filtered { clearListNotices() }
             }
+            .onChange(of: phase) { _, current in
+                if current == .active { interest.expireIfNeeded() }
+            }
+            .task(id: InterestLookup(tab: tab, active: canObserveInterest,
+                                     reconciling: interest.status?.needsReconciliation == true)) {
+                await restoreInterest()
+            }
+            .task(id: interest.expiration) { [expiration = interest.expiration] in
+                if let expiration { await interest.waitForExpiration(expiration) }
+            }
             .onChange(of: favorites) { _, _ in rememberSavedItems() }
             .onChange(of: accountPanel.controller.catalogRevision) { _, _ in refreshSaved() }
             .onChange(of: accountPanel.controller.unavailableCount) { old, new in
@@ -184,6 +211,15 @@ struct RemoteCatalogBody: View {
             }
             .task(id: activeSearch) { [request = activeSearch] in
                 if let request, completedSearchRequest != request.id { await loadList(request) }
+            }
+            .task(id: interest.request) { [request = interest.request] in
+                guard let request, await interest.observe(request, api: api, canPoll: { canObserveInterest }),
+                      request.term == searchRequest.term, !onlyFavorites,
+                      searchRequest.action != .more else { return }
+                searchRequest = CatalogRequest(term: request.term, filters: searchRequest.filters, action: .reconcile)
+            }
+            .task(id: activeDocuments) { [request = activeDocuments] in
+                if let request { await interest.loadDocuments(request, api: api) }
             }
             .task(id: savedRequest) { [request = savedRequest] in
                 await loadSaved(request)
@@ -218,7 +254,14 @@ struct RemoteCatalogBody: View {
             Tab("Buscar", systemImage: "magnifyingglass", value: CatalogTab.search) {
                 CatalogSearch(
                     colors: colors, model: searchModel,
-                    api: api,
+                    api: api, status: interest.status,
+                    submit: {
+                        interestRevision = UUID()
+                        mayRestoreInterest = false
+                        if CatalogSearchJob.validTerm(searchRequest.term) { homeTerm = searchRequest.term }
+                        interest.submit(searchRequest.term)
+                    },
+                    documents: interest.documents, requestDocuments: interest.requestDocuments,
                     filters: Binding(get: { searchRequest.filters }, set: { updateSearch(query, filters: $0, reapply: true) }),
                     query: Binding(get: { query }, set: { updateSearch($0, filters: searchRequest.filters) }),
                     onlyFavorites: $onlyFavorites,
@@ -260,7 +303,18 @@ struct RemoteCatalogBody: View {
                 !controller.conflicts.isEmpty || controller.pending > 0,
             catalog: withSaved, focus: focus, detail: loadedFocus, loadingProgress: loadingProgress,
             favorites: $favorites, completed: completed, canEdit: canEdit,
-            showAccount: { showingAccount = true }, search: search, open: open,
+            showAccount: { showingAccount = true }, search: search,
+            interest: Binding(get: { homeTerm }, set: {
+                interestRevision = UUID()
+                mayRestoreInterest = false
+                homeTerm = $0
+                if homeTerm.trimmingCharacters(in: .whitespacesAndNewlines) != searchRequest.term {
+                    interest.reset()
+                }
+            }),
+            searchStatus: homeTerm == searchRequest.term ? interest.status : nil,
+            showSearch: { onlyFavorites = false; tab = .search },
+            submit: searchFromHome, open: open,
             loadPage: {
                 if savedModel.errorMessage != nil { retrySaved(filtered: false) }
                 if unfiltered.errorMessage != nil { requestPage(filtered: false) }
@@ -319,6 +373,54 @@ struct RemoteCatalogBody: View {
         tab = .search
     }
 
+    private func searchFromHome(_ term: String) {
+        homeTerm = term
+        onlyFavorites = false
+        updateSearch(term, filters: searchRequest.filters, reapply: true)
+        tab = .search
+        interest.submit(term)
+    }
+
+    // Only the initial restore may fill empty fields. Subsequent lookups
+    // follow server-side renewals of the same term without sending a new POST.
+    private func restoreInterest() async {
+        guard canObserveInterest, !Task.isCancelled,
+              interest.request == nil else { return }
+        let initial = mayRestoreInterest && tab == .radar && query.isEmpty &&
+            homeTerm.isEmpty && searchRequest.filters.isEmpty
+        guard initial || (interest.status != nil && homeTerm == searchRequest.term) else { return }
+        let revision = interestRevision
+        let reconciling = interest.status?.needsReconciliation == true
+        var wait = 0
+        repeat {
+            if wait > 0 {
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            }
+            wait = min(240, max(60, wait * 2))
+            guard !Task.isCancelled, canObserveInterest, revision == interestRevision,
+                  interest.request == nil else { return }
+            let latest: LatestInterest
+            do {
+                latest = try await api.latestInterest()
+            } catch CatalogFailure.unauthorized, CatalogFailure.notFound {
+                return
+            } catch {
+                continue
+            }
+            guard !Task.isCancelled, revision == interestRevision, canObserveInterest, !initial || mayRestoreInterest,
+                  interest.request == nil else { return }
+            guard let term = latest.interest else { interest.reset(); return }
+            if initial {
+                homeTerm = term
+                updateSearch(term, filters: searchRequest.filters)
+            } else if term != searchRequest.term {
+                interest.reset()
+                return
+            }
+            interest.restore(latest, reconciling: reconciling)
+        } while reconciling && interest.status?.needsReconciliation == true
+    }
+
     private func clearListNotices() {
         feedback.dismissIfVisible(.catalogFailed)
         feedback.dismissIfVisible(.moreFailed)
@@ -345,6 +447,7 @@ struct RemoteCatalogBody: View {
     }
 
     private func updateSearch(_ value: String, filters: CatalogFilters, reapply: Bool = false) {
+        mayRestoreInterest = false
         // Match the API's 100-code-point limit without splitting a composed character.
         var length = 0
         query = String(value.replacingOccurrences(of: "\0", with: "").prefix { character in
@@ -352,6 +455,10 @@ struct RemoteCatalogBody: View {
             return length <= 100
         })
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if term != searchRequest.term {
+            interestRevision = UUID()
+            interest.reset()
+        }
         guard reapply || term != searchRequest.term || filters != searchRequest.filters else { return }
         clearListNotices()
         rememberSavedItems()
@@ -398,7 +505,7 @@ struct RemoteCatalogBody: View {
         if request.action == .more {
             await interactor.loadMore(query: request.term, filters: request.filters)
         } else {
-            await interactor.refresh(query: request.term, filters: request.filters)
+            await interactor.refresh(query: request.term, filters: request.filters, retainingItems: request.action == .reconcile)
         }
         guard !Task.isCancelled, request == (filtered ? searchRequest : catalogRequest) else { return }
         if filtered { completedSearchRequest = request.id }
@@ -409,7 +516,7 @@ struct RemoteCatalogBody: View {
         guard visible, !accountPanel.controller.authIssue else { return }
         if model.errorMessage != nil {
             feedback.show(model.nextOffset == nil ? .catalogFailed : .moreFailed)
-        } else if request.action != .initial {
+        } else if request.action == .retry || request.action == .more {
             feedback.show(.catalogUpdated)
         }
     }

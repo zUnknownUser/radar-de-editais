@@ -18,7 +18,9 @@ Monorepo em desenvolvimento para acompanhar editais e organizar estudos. Nao e u
 
 ## Login e catálogo
 
-Os dois aplicativos exigem uma sessão do Firebase para abrir o catálogo. O acesso por e-mail inclui cadastro e recuperação de senha. O botão do Google aparece quando o cliente OAuth está configurado. Sem a configuração necessária para iniciar a conta ou a API, o aplicativo informa a indisponibilidade. A lista usa somente editais publicados na API.
+Os dois aplicativos exigem uma sessão do Firebase para abrir o catálogo. O acesso por e-mail inclui cadastro e recuperação de senha. O botão do Google aparece quando o cliente OAuth está configurado. Sem a configuração necessária para iniciar a conta ou a API, o aplicativo informa a indisponibilidade. O catálogo e os favoritos usam somente editais publicados na API.
+
+A primeira tela autenticada também aceita um concurso de interesse. A [busca em segundo plano](backend/SEARCH.md) usa um worker separado e pode mostrar documentos **não revisados** com PDF e trechos por página, fora do catálogo. O worker renova o último termo aceito de cada conta, mesmo com o aplicativo fechado. A cobertura é limitada. A versão atual do servidor requer migrações até a 020. Para habilitar o processamento local em banco isolado, consultar a configuração do worker antes de executar `npm run search-worker` em `backend/`. O acesso aos portais é optativo.
 
 - iOS usa `RadarDeEditais/GoogleService-Info.plist`, o identificador de pacote registrado no Firebase e o esquema de retorno do Google em `Config/Info.plist`.
 - Android usa `android/app/google-services.json` ou as propriedades Gradle definidas em `android/app/build.gradle.kts`. O cliente Web é necessário para a entrada com Google.

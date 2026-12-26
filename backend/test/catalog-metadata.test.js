@@ -68,7 +68,8 @@ test('draft stores normalized metadata and legacy imports keep the previous payl
     const { calls, pool } = fixture();
     await createDraft(pool,'run','key',{ ...input, ...metadata });
     const insert = calls.find(c => c.sql.startsWith('INSERT INTO opportunities'));
-    assert.deepEqual(insert.params.slice(5), [metadata.board, metadata.uf, metadata.registrationStart, metadata.registrationEnd]);
+    assert.deepEqual(insert.params.slice(5, 9), [metadata.board, metadata.uf, metadata.registrationStart, metadata.registrationEnd]);
+    assert.deepEqual(insert.params.slice(9), Array(6).fill(undefined));
     const imported = calls.find(c => c.sql.startsWith('INSERT INTO editorial_imports'));
     assert.equal(imported.params[2], digest({ ...input, ...metadata }));
   }

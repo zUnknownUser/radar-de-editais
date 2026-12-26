@@ -10,6 +10,8 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
+import java.util.GregorianCalendar
+import java.util.TimeZone
 import java.util.UUID
 
 data class CatalogPage(val items: List<Opportunity>, val nextOffset: Int?)
@@ -30,8 +32,14 @@ class CatalogApi(
         require(uri.scheme == "https" || (allowEmulatorHttp && uri.scheme == "http" && uri.host == "10.0.2.2"))
         origin = base.trimEnd('/')
     }
-    private suspend fun get(path: String): JSONObject = withContext(Dispatchers.IO) {
-        authorized { refresh -> request(path, token(refresh)) }
+    private suspend fun get(path: String): JSONObject = exchange(path, null)
+
+    private suspend fun exchange(path: String, body: ByteArray?): JSONObject = withContext(Dispatchers.IO) {
+        authorized { refresh ->
+            val bearer = token(refresh)
+            currentCoroutineContext().ensureActive()
+            request(path, bearer, body)
+        }
     }
 
     internal suspend fun authorized(attempt: suspend (Boolean) -> JSONObject?): JSONObject {
@@ -44,7 +52,7 @@ class CatalogApi(
     }
 
     // A missing result signals a 401. Only that response warrants a token refresh.
-    private fun request(path: String, bearer: String): JSONObject? {
+    private fun request(path: String, bearer: String, body: ByteArray?): JSONObject? {
         require(bearer.isNotBlank() && bearer.length <= 16384 && bearer.none { it == '\r' || it == '\n' })
         val conn = URI(origin + path).toURL().openConnection() as HttpURLConnection
         try {
@@ -54,8 +62,14 @@ class CatalogApi(
             conn.useCaches = false
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Authorization", "Bearer $bearer")
+            if (body != null) {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body) }
+            }
             if (conn.responseCode == 401) return null
-            if (conn.responseCode != 200) throw IllegalStateException("HTTP_${conn.responseCode}")
+            if (conn.responseCode != 200) throw SyncHttp(conn.responseCode)
             val out = ByteArrayOutputStream()
             conn.inputStream.use { input ->
                 val buffer = ByteArray(8192)
@@ -69,12 +83,38 @@ class CatalogApi(
             return JSONObject(out.toString(Charsets.UTF_8.name()))
         } finally { conn.disconnect() }
     }
+    internal suspend fun startSearch(query: String): SourceTicket {
+        val term = query.trim()
+        require(term.isSearchTerm())
+        val body = JSONObject().put("q", term).toString().toByteArray(Charsets.UTF_8)
+        return parseSourceTicket(exchange("/v1/searches", body))
+    }
+
+    internal suspend fun searchStatus(id: String): SourceTicket {
+        require(UUID.fromString(id).toString() == id)
+        return parseSourceTicket(get("/v1/searches/$id")).also { require(it.id == id) }
+    }
+
+    internal suspend fun latestSearch(): LatestSearch? = parseLatestSearch(get("/v1/searches/latest"))
+
+    internal suspend fun searchDocuments(id: String, offset: Int): SourcePage {
+        require(UUID.fromString(id).toString() == id && offset in 0..1_000_000)
+        return parseSourcePage(get("/v1/searches/$id/documents?limit=20&offset=$offset"), offset)
+    }
+
     suspend fun list(query: String, offset: Int = 0): CatalogPage = list(query, offset, CatalogFilters())
 
     internal suspend fun list(query: String, offset: Int, filters: CatalogFilters): CatalogPage {
         require(offset in 0..1000000)
         val params = catalogParameters(query, filters)
-        val json = get("/v1/opportunities?$params&limit=20&offset=$offset")
+        val path = "/v1/opportunities?$params&limit=20&offset=$offset"
+        val json = if (query.isBlank()) get(path) else try {
+            get("$path&order=upcoming")
+        } catch (e: SyncHttp) {
+            // Older catalogues reject unknown sort parameters. Retain every filter.
+            if (e.status != 400) throw e
+            get(path)
+        }
         val items = json.getJSONArray("items").objects().map { parse(it, false) }
         val next = if (json.isNull("nextOffset")) null else json.getInt("nextOffset")
         require(next == null || next > offset)
@@ -122,9 +162,36 @@ class CatalogApi(
             sections, sourceUrl, page, sha, details,
             board = obj.text("board"), uf = obj.text("uf")?.takeIf { it in ufNames },
             registrationStart = obj.text("registrationStart"), registrationEnd = obj.text("registrationEnd"),
-            registrationStatus = RegistrationStatus.entries.firstOrNull { it.wireValue == status }
+            registrationStatus = RegistrationStatus.entries.firstOrNull { it.wireValue == status },
+            summary = if (details) obj.optJSONObject("summary")?.toSummary() else null
         )
     }
+}
+
+// Keep the document accessible if a partial summary has a missing or invalid citation.
+private fun JSONObject.toSummary(): OpportunitySummary? {
+    fun cited(key: String, limit: Int): CitedValue? {
+        val field = optJSONObject(key) ?: return null
+        val page = field.opt("page") as? Int ?: return null
+        val value = field.text("value") ?: return null
+        if (page !in 1..2000 || value.length > limit || value.any { it.isISOControl() }) return null
+        return CitedValue(value, page)
+    }
+    val exam = cited("examDate", 10)?.takeIf { it.value.validCivilDate() }
+    val summary = OpportunitySummary(cited("role", 200), cited("salary", 500), exam)
+    return summary.takeIf { it.role != null || it.salary != null || it.examDate != null }
+}
+
+internal fun String.validCivilDate(): Boolean {
+    if (formattedDate() == null) return false
+    val (year, month, day) = split('-').map { it.toInt() }
+    return runCatching {
+        GregorianCalendar(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            isLenient = false
+            set(year, month - 1, day)
+        }.timeInMillis
+    }.isSuccess
 }
 
 internal fun savedParameters(ids: List<String>, query: String, filters: CatalogFilters): String {

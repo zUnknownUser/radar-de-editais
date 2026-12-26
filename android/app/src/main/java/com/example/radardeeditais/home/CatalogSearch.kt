@@ -49,6 +49,9 @@ internal fun CatalogSearch(
     favorites: Set<String>,
     query: String,
     onQuery: (String) -> Unit,
+    sourceSearch: SourceSearch?,
+    documents: SourceDocuments?,
+    onSubmit: () -> Unit,
     filters: CatalogFilters,
     onOpenFilters: () -> Unit,
     onFilters: (CatalogFilters) -> Unit,
@@ -67,6 +70,7 @@ internal fun CatalogSearch(
     var editing by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val error = catalog.error
+    val onlyDocuments = !documents?.items.isNullOrEmpty() && entries.isEmpty() && error == null && !catalog.loading
     Column(Modifier.fillMaxSize().background(palette.canvas), horizontalAlignment = Alignment.CenterHorizontally) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f), state = listState, contentPadding = PaddingValues(bottom = 24.dp),
@@ -82,10 +86,12 @@ internal fun CatalogSearch(
                             onOpenFilters()
                         }
                         Spacer(Modifier.height(14.dp))
-                        CatalogSearchInput(
-                            query, onQuery, "Cargo, área ou órgão", "Buscar editais",
-                            Modifier.onFocusChanged { editing = it.isFocused }
-                        )
+                        val field = Modifier.onFocusChanged { editing = it.isFocused }
+                        if (favoritesOnly) {
+                            CatalogSearchInput(query, onQuery, "Concurso, cargo ou órgão", "Buscar nos salvos", field)
+                        } else {
+                            ContestSearchInput(query, onQuery, sourceSearch?.busy == true, field, onSubmit)
+                        }
                         if (filters.categoryCount > 0) AppliedFilters(filters, onFilters)
                     }
                 }
@@ -126,6 +132,23 @@ internal fun CatalogSearch(
                     }
                 }
             }
+            if (!favoritesOnly && sourceSearch != null) {
+                item("sourceSearch") { SourceSearchNotice(sourceSearch) }
+                if (documents != null) documentResults(documents)
+                if (!onlyDocuments) item("publishedHeading") {
+                    Column(
+                        Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Editais publicados", color = palette.ink,
+                            fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        if (filters.categoryCount > 0) {
+                            Text("Os filtros se aplicam aos publicados e ocultam documentos não revisados.",
+                                color = palette.muted, fontSize = 14.sp, lineHeight = 19.sp)
+                        }
+                    }
+                }
+            }
             itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp)) {
                     if (index > 0) HorizontalDivider(color = palette.border)
@@ -139,12 +162,12 @@ internal fun CatalogSearch(
                 }
                 return@LazyColumn
             }
-            if (entries.isEmpty() && unavailable == 0 && !catalog.loading && error == null) {
+            if (!onlyDocuments && entries.isEmpty() && unavailable == 0 && !catalog.loading && error == null) {
                 item {
                     val message = when {
                         favoritesOnly -> "Nenhum salvo encontrado."
-                        filters.categoryCount > 0 -> "Nenhum edital com esses filtros."
-                        else -> "Nenhum edital encontrado."
+                        filters.categoryCount > 0 -> "Nenhum edital publicado com esses filtros."
+                        else -> "Nenhum edital publicado no catálogo para esta busca."
                     }
                     when {
                         filters.categoryCount > 0 -> CatalogMessage(message, "Limpar filtros") { onFilters(CatalogFilters()) }
@@ -227,7 +250,8 @@ internal fun CatalogSearchInput(
     onQuery: (String) -> Unit,
     hint: String,
     description: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSubmit: () -> Unit = {}
 ) {
     val palette = catalogPalette()
     val focus = LocalFocusManager.current
@@ -236,7 +260,7 @@ internal fun CatalogSearchInput(
         modifier = modifier.fillMaxWidth().semantics { contentDescription = description },
         singleLine = true, shape = RoundedCornerShape(14.dp),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); onSubmit() }),
         placeholder = { Text(hint, color = palette.muted, fontSize = 15.sp) },
         leadingIcon = { CatalogIcon(CatalogSymbol.Search, palette.accent) },
         trailingIcon = if (query.isEmpty()) null else ({

@@ -1,11 +1,14 @@
 'use strict';
 const Fastify = require('fastify');
+const { registerDiscoveryTriageRoutes } = require('./http/discovery-triage-routes');
+const { registerDiscoveryRoutes } = require('./http/discovery-routes');
 const { registerMonitorReviewRoutes } = require('./http/monitor-review-routes');
 const { makeAuth } = require('./http/auth');
+const { registerSearchRoutes } = require('./http/search-routes');
 const { registerCatalogRoutes } = require('./http/catalog-routes');
 const { registerUserStateRoutes } = require('./http/user-state-routes');
 
-function createApp({ repo, verify, monitorReviewStore = null, report = console.error }) {
+function createApp({ repo, verify, searches = null, monitorReviewStore = null, discoveryRead = null, discoveryTransition = null, report = console.error }) {
   const app = Fastify({ logger: false, bodyLimit: 16384, ajv: { customOptions: { removeAdditional: false } } });
   app.setErrorHandler((err, req, reply) => {
     if (err.validation) return reply.code(400).send({ error: 'invalid_request' });
@@ -32,8 +35,11 @@ function createApp({ repo, verify, monitorReviewStore = null, report = console.e
     }
   });
   registerCatalogRoutes(app, { repo, auth });
+  if (searches) registerSearchRoutes(app, { auth, searches });
   registerUserStateRoutes(app, { repo, auth });
   if (monitorReviewStore !== null) registerMonitorReviewRoutes(app, { verify, store: monitorReviewStore });
+  if (discoveryRead !== null) registerDiscoveryRoutes(app, { verify, read: discoveryRead });
+  if (discoveryTransition !== null) registerDiscoveryTriageRoutes(app, { verify, transition: discoveryTransition });
   return app;
 }
 module.exports = { createApp };

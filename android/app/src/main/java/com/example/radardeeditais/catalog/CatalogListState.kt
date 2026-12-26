@@ -38,16 +38,18 @@ internal class CatalogListState(
     var needsPage = true
         private set
 
-    fun invalidate() {
+    fun invalidate(keepVisible: Boolean = false) {
         generation++
         needsPage = true
         pagination?.cancel()
-        entries = emptyList(); next = null; error = null; loading = true
+        if (!keepVisible) entries = emptyList()
+        next = null; error = null; loading = true
     }
 
     suspend fun refresh(query: String, expected: Int, filters: CatalogFilters = CatalogFilters()) {
         if (expected != generation) return
-        entries = emptyList(); next = null; error = null; loading = true
+        if (query.trim() != currentQuery || filters != currentFilters) entries = emptyList()
+        next = null; error = null; loading = true
         try {
             delay(debounceMillis)
             if (expected != generation) return

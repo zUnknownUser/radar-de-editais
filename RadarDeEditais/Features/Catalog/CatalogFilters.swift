@@ -8,7 +8,7 @@ enum CatalogCalendar {
     }
 }
 
-struct CatalogFilters: Equatable, Sendable {
+nonisolated struct CatalogFilters: Equatable, Sendable {
     var boards: Set<String> = []
     var ufs: Set<String> = []
     var areas: Set<String> = []

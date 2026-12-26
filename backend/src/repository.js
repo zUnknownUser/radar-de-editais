@@ -1,7 +1,15 @@
 'use strict';
 const { metadataColumns, metadataKeys } = require('./catalog-metadata');
+const { summaryColumns, withSummary } = require('./catalog-summary');
 
 const today = "(CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date";
+// PostgreSQL's LEAST ignores NULLs. Keep records with no upcoming date reachable.
+const updatedOrder = 'o.updated_at DESC, o.id';
+const upcomingOrder = `LEAST(
+  CASE WHEN o.registration_start >= ${today} THEN o.registration_start END,
+  CASE WHEN o.registration_end >= ${today} THEN o.registration_end END,
+  CASE WHEN o.exam_date >= ${today} THEN o.exam_date END
+) ASC NULLS LAST, ${updatedOrder}`;
 const registrationStatus = `CASE
     WHEN o.registration_end < ${today} THEN 'closed'
     WHEN o.registration_start > ${today} THEN 'upcoming'
@@ -14,7 +22,7 @@ const catalogColumns = `o.id, o.title, o.organization, catalog_label(o.area) AS 
 const published = `FROM opportunities o JOIN source_documents d ON d.id = o.source_id WHERE o.status = 'published'`;
 const matching = `${published}
   AND ($1::text = '' OR ($1 !~ '(^|[[:space:]])-' AND o.search_vector @@ websearch_to_tsquery('portuguese', $1))
-       OR catalog_terms(o.title, o.organization, o.area) @@ catalog_query($1))
+       OR catalog_terms(o.title, o.organization, concat_ws(' ',o.area,o.role_title,o.board)) @@ catalog_query($1))
   AND ($2::text[] IS NULL OR catalog_label(o.board) = ANY($2))
   AND ($3::text[] IS NULL OR o.uf = ANY($3))
   AND ($4::text[] IS NULL OR catalog_label(o.area) = ANY($4))
@@ -23,7 +31,10 @@ const matching = `${published}
   AND ($7::uuid[] IS NULL OR o.id = ANY($7))`;
 
 function searchParams(q, { board, uf, area, registrationStatus, deadlineDays, id } = {}) {
-  return [q, board ?? null, uf ?? null, area ?? null, registrationStatus ?? null, deadlineDays ?? null, id ?? null];
+  // Smart quotes are token characters under LC_CTYPE=C. Give websearch the
+  // same phrase delimiters across locales, without changing stored text.
+  const query = q.replace(/[“”]/g, '"');
+  return [query, board ?? null, uf ?? null, area ?? null, registrationStatus ?? null, deadlineDays ?? null, id ?? null];
 }
 
 function catalogItem(row) {
@@ -43,13 +54,14 @@ async ready() {
   // is exposed, and a missing migration fails readiness before serving traffic.
   await pool.query({
     text: `SELECT catalog_terms(title, organization, area), catalog_query('teste'),
-                  catalog_label(area), board, uf, registration_start, registration_end
-           FROM opportunities LIMIT 0`,
+                  catalog_label(area), board, uf, registration_start, registration_end, ${summaryColumns}
+           FROM opportunities o LIMIT 0`,
     query_timeout: 3000
   });
 },
 async list(q, limit, offset, filters) {
-  const sql = `SELECT ${catalogColumns} ${matching} ORDER BY o.updated_at DESC, o.id LIMIT $8 OFFSET $9`;
+  const order = filters?.order === 'upcoming' ? upcomingOrder : updatedOrder;
+  const sql = `SELECT ${catalogColumns} ${matching} ORDER BY ${order} LIMIT $8 OFFSET $9`;
   const result = await pool.query(sql, [...searchParams(q, filters), limit, offset]);
   return result.rows.map(catalogItem);
 },
@@ -70,7 +82,7 @@ async filters() {
 },
 async detail(id) {
   // One statement gives the header, source and tree the same MVCC snapshot.
-  const result = await pool.query(`SELECT ${catalogColumns},
+  const result = await pool.query(`SELECT ${catalogColumns}, ${summaryColumns},
     COALESCE((
       SELECT json_agg(json_build_object(
         'id', s.id, 'title', s.title, 'position', s.position,
@@ -85,7 +97,7 @@ async detail(id) {
       FROM sections s WHERE s.opportunity_id = o.id
     ), '[]'::json) AS sections
     ${published} AND o.id = $1`, [id]);
-  return result.rows.length ? catalogItem(result.rows[0]) : null;
+  return result.rows.length ? catalogItem(withSummary(result.rows[0])) : null;
 },
 async state(kind, uid, limit, offset) {
 const c = configs[kind];

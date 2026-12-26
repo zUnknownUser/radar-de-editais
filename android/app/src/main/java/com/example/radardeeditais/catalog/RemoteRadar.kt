@@ -11,7 +11,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -150,6 +154,12 @@ private fun SignedInRadar(
     var origin by rememberSaveable { mutableStateOf(CatalogTab.Radar) }
     var showAccount by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var homeDraft by rememberSaveable { mutableStateOf<String?>(null) }
+    // Only the signed-in session may retrieve jobs. Never restore a ticket or
+    // unreviewed document from a previous instance of the application.
+    var sourceSearch by remember(api) { mutableStateOf<SourceSearch?>(null) }
+    var restoring by remember(api) { mutableStateOf(true) }
+    var restoreFailed by remember(api) { mutableStateOf(false) }
     var filters by rememberSaveable { mutableStateOf(CatalogFilters()) }
     var filtersOpen by rememberSaveable { mutableStateOf(false) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
@@ -229,13 +239,15 @@ private fun SignedInRadar(
         list.invalidate()
     }
     fun updateSearch(text: String, applied: CatalogFilters, force: Boolean = false) {
-        val cleaned = text.replace("\u0000", "")
-        val bounded = if (cleaned.codePointCount(0, cleaned.length) <= 100) cleaned
-            else cleaned.substring(0, cleaned.offsetByCodePoints(0, 100))
+        restoring = false
+        restoreFailed = false
+        homeDraft = null
+        val bounded = text.boundedCatalogQuery()
         if (!force && bounded == query && applied == filters) return
         feedback.dismissIfVisible(RadarNotice.CatalogFailed)
         feedback.dismissIfVisible(RadarNotice.MoreFailed)
         retryingCatalog = null
+        if (query.trim() != bounded.trim()) sourceSearch = null
         query = bounded
         filters = applied
         results.invalidate()
@@ -249,6 +261,101 @@ private fun SignedInRadar(
         favoritesOnly = saved
         searchList.requestScrollToItem(0)
         tab = CatalogTab.Search
+    }
+    fun submitSearch(value: String) {
+        val term = value.trim()
+        if (!term.isSearchTerm() || !activeSession()) return
+        updateSearch(term, filters)
+        favoritesOnly = false
+        searchList.requestScrollToItem(0)
+        tab = CatalogTab.Search
+        if (sourceSearch?.busy != true) sourceSearch = SourceSearch()
+    }
+
+    val owner = LocalLifecycleOwner.current
+    val visibleInterest = tab != CatalogTab.Detail && !favoritesOnly && !filtersOpen && !showAccount && homeDraft == null
+    val reconciling = sourceSearch?.needsReconciliation == true
+    val latestResults by rememberUpdatedState(results)
+    LaunchedEffect(api, owner, tab, reconciling, visibleInterest) {
+        if (!visibleInterest) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var previous = sourceSearch
+            val initial = restoring && previous == null
+            // Only the first restore may fill empty fields. Later visits pick up
+            // renewals for the same query without submitting a new search.
+            fun canRestore() = activeSession() && homeDraft == null && !filtersOpen && !favoritesOnly &&
+                sourceSearch === previous && (if (initial) restoring else previous?.busy == false)
+            fun accept(last: LatestSearch?): Boolean {
+                if (last == null) {
+                    sourceSearch = null
+                    return false
+                }
+                if (query.trim() != last.interest) {
+                    if (!initial || query.isNotBlank() || filters.categoryCount > 0) {
+                        sourceSearch = null
+                        return false
+                    }
+                    updateSearch(last.interest, filters)
+                }
+                restoring = false
+                restoreFailed = false
+                val job = last.search.ticket
+                sourceSearch = if (reconciling && job?.pending == true) last.search.copy(waiting = true)
+                    else last.search
+                if (job != null && (job.phase == SearchPhase.Complete || job.phase == SearchPhase.Partial) &&
+                    (job.id != previous?.ticket?.id || previous?.waiting == true)) {
+                    latestResults.invalidate(keepVisible = true)
+                }
+                previous = sourceSearch
+                return previous?.needsReconciliation == true
+            }
+            try {
+                observeLatestSourceInterest(reconciling, ::canRestore, api::latestSearch, ::accept)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (initial && canRestore()) restoreFailed = true
+            }
+        }
+    }
+
+    // Only an explicit submission starts a source search. Editing cancels its observer.
+    val activeTerm = query.trim().takeIf { sourceSearch?.busy == true }
+    val visibleNow by rememberUpdatedState(visibleInterest)
+    LaunchedEffect(api, activeTerm) {
+        val term = activeTerm ?: return@LaunchedEffect
+        val refreshed = trackSourceSearch(term, sourceSearch?.ticket, api::startSearch, api::searchStatus,
+            show = {
+                if (activeSession() && term == query.trim() && sourceSearch?.busy == true) sourceSearch = it
+            },
+            canPoll = { visibleNow && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        )
+        if (refreshed && activeSession() && term == query.trim()) {
+            latestResults.invalidate(keepVisible = true)
+        }
+    }
+    val ticket = sourceSearch?.ticket
+    LaunchedEffect(api, owner, ticket?.id, ticket?.expiresAt) {
+        val expiry = ticket?.expiresAt ?: return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (!ticket.expired()) delay((expiry - System.currentTimeMillis()).coerceIn(1, 60_000))
+            if (activeSession() && sourceSearch?.ticket?.id == ticket.id) {
+                sourceSearch = SourceSearch(error = SEARCH_EXPIRED)
+            }
+        }
+    }
+    val sourceId = ticket?.takeIf {
+        !it.expired() && (it.phase == SearchPhase.Complete || it.phase == SearchPhase.Partial)
+    }?.id
+    val documents = remember(api, sourceId) {
+        sourceId?.let { id -> SourceDocuments { offset -> api.searchDocuments(id, offset) } }
+    }
+    val visibleDocuments = documents.takeIf { visibleInterest && filters.categoryCount == 0 }
+    LaunchedEffect(visibleDocuments, visibleDocuments?.requestedOffset) {
+        visibleDocuments?.loadRequested()
+        if (visibleDocuments?.expired == true && activeSession() && sourceId == sourceSearch?.ticket?.id) {
+            sourceSearch = SourceSearch(error = SEARCH_EXPIRED)
+        }
     }
 
     // Opening a prefetched item reuses even an in-flight detail request. A failed preview
@@ -338,6 +445,19 @@ private fun SignedInRadar(
                         focus = focus,
                         loadingProgress = detailState.loading,
                         listState = homeList,
+                        query = homeDraft ?: query,
+                        onQuery = {
+                            restoring = false
+                            restoreFailed = false
+                            homeDraft = it.boundedCatalogQuery()
+                            if (homeDraft?.trim() != query.trim()) sourceSearch = null
+                        },
+                        searchNote = when {
+                            restoreFailed -> "Não foi possível recuperar a última busca. Você ainda pode pesquisar."
+                            homeDraft == null -> sourceSearch?.message
+                            else -> null
+                        },
+                        onSearch = ::submitSearch,
                         onAccount = { showAccount = true },
                         onShowAll = ::showSearch,
                         onOpen = ::openDetail,
@@ -360,11 +480,15 @@ private fun SignedInRadar(
                         favorites = favorites,
                         query = query,
                         onQuery = { updateSearch(it, filters) },
+                        sourceSearch = sourceSearch,
+                        documents = visibleDocuments,
+                        onSubmit = { submitSearch(query) },
                         filters = filters,
-                        onOpenFilters = { filtersOpen = true },
+                        onOpenFilters = { restoring = false; filtersOpen = true },
                         onFilters = { updateSearch(query, it) },
                         favoritesOnly = favoritesOnly,
                         onFilter = {
+                            restoring = false
                             favoritesOnly = it
                             searchList.requestScrollToItem(0)
                         },

@@ -7,7 +7,7 @@ if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > 20 * 1024 * 10
 const canonicalUrl = url.href;
 const sha = createHash('sha256').update(buffer).digest('hex');
 let pages;
-try { pages = await extractPdf(buffer); }
+try { pages = await (options.extract ?? extractPdf)(buffer); }
 catch (error) {
 if (options.recordFailure !== false) await pool.query("INSERT INTO ingestion_runs(url,sha256,extractor_version,status,error_code) VALUES($1,$2,$3,'failed','PDF_EXTRACTION_FAILED') ON CONFLICT(url,sha256,extractor_version) DO UPDATE SET error_code='PDF_EXTRACTION_FAILED',updated_at=now() WHERE ingestion_runs.status='failed'", [canonicalUrl, sha, EXTRACTOR_VERSION]);
 throw error;

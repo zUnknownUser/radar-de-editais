@@ -2,6 +2,8 @@ package com.example.radardeeditais
 
 data class Topic(val id: String, val title: String, val pageStart: Int, val pageEnd: Int)
 data class Section(val title: String, val topics: List<Topic>, val id: String)
+data class CitedValue(val value: String, val page: Int)
+data class OpportunitySummary(val role: CitedValue?, val salary: CitedValue?, val examDate: CitedValue?)
 enum class RegistrationStatus(val wireValue: String, val label: String) {
     Open("open", "Abertas"), Upcoming("upcoming", "Em breve"),
     Closed("closed", "Encerradas"), Unknown("unknown", "Sem informação")
@@ -21,7 +23,8 @@ data class Opportunity(
     val uf: String? = null,
     val registrationStart: String? = null,
     val registrationEnd: String? = null,
-    val registrationStatus: RegistrationStatus? = null
+    val registrationStatus: RegistrationStatus? = null,
+    val summary: OpportunitySummary? = null
 )
 
 internal fun Opportunity.topicLabel(id: String): String {

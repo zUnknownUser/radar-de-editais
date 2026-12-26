@@ -13,6 +13,17 @@ struct StudySection: Identifiable, Hashable, Sendable {
     let topics: [StudyTopic]
 }
 
+struct CitedSummary: Decodable, Hashable, Sendable {
+    struct Fact: Decodable, Hashable, Sendable {
+        let value: String
+        let page: Int
+    }
+
+    let role: Fact?
+    let salary: Fact?
+    let examDate: Fact?
+}
+
 struct Opportunity: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
@@ -30,5 +41,6 @@ struct Opportunity: Identifiable, Hashable, Sendable {
     var registrationStart: String? = nil
     var registrationEnd: String? = nil
     var registrationStatus: String? = nil
+    var citedSummary: CitedSummary? = nil
     var topicCount: Int { sections.reduce(0) { $0 + $1.topics.count } }
 }

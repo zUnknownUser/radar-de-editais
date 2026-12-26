@@ -70,7 +70,7 @@ internal data class CatalogFilters(
 // Registration dates are civil dates. Their display must never shift with the device time zone.
 private val isoDate = Regex("""([0-9]{4})-([0-9]{2})-([0-9]{2})""")
 
-private fun String?.formattedDate(): String? {
+internal fun String?.formattedDate(): String? {
     val (year, month, day) = isoDate.matchEntire(this ?: return null)?.destructured ?: return null
     return "$day/$month/$year"
 }

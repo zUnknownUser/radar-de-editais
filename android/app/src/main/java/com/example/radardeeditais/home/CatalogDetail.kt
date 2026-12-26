@@ -56,6 +56,9 @@ internal fun CatalogDetail(
                 DetailHeading(opportunity, isFavorite, onBack, onFavorite)
                 StudyProgress(completed, topics.size, syncStatus)
             }
+            opportunity.summary?.let { summary ->
+                item { EditorialSummary(summary) }
+            }
             item {
                 Column(
                     Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp)
@@ -72,6 +75,31 @@ internal fun CatalogDetail(
                 StudySection(section, done, onTopic)
             }
         }
+    }
+}
+
+@Composable
+private fun EditorialSummary(summary: OpportunitySummary) {
+    val palette = catalogPalette()
+    Column(
+        Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp).padding(top = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Resumo do edital", Modifier.semantics { heading() }, color = palette.ink,
+            fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        summary.role?.let { CitedRow("Cargo", it.value, it.page) }
+        summary.salary?.let { CitedRow("Remuneração", it.value, it.page) }
+        summary.examDate?.let { CitedRow("Data da prova", it.value.formattedDate() ?: it.value, it.page) }
+    }
+}
+
+@Composable
+private fun CitedRow(label: String, value: String, page: Int) {
+    val palette = catalogPalette()
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("$label · página $page", color = palette.accent, fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp, lineHeight = 18.sp)
+        Text(value, color = palette.ink, fontSize = 16.sp, lineHeight = 22.sp)
     }
 }
 

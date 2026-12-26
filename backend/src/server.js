@@ -1,4 +1,6 @@
 'use strict';
+const { searchStore } = require('./search/store');
+const { discoveryOptions } = require('./discovery/server-options');
 const { Pool } = require('pg');
 const { initializeApp } = require('firebase-admin/app');
 const { firebaseOptions } = require('./firebase-config');
@@ -15,10 +17,13 @@ pool.on('error', () => console.error({ event: 'idle_database_connection_failed' 
 try {
 const repo = repository(pool);
 await repo.ready();
+const searches = searchStore(pool);
+await searches.ready();
 const firebase = initializeApp(firebaseOptions(process.env));
   await firebase.options.credential.getAccessToken();
 const auth = getAuth(firebase);
-const app = createApp({ repo, verify: token => auth.verifyIdToken(token, true) });
+  const discovery = await discoveryOptions(process.env, pool);
+  const app = createApp({ repo, searches, verify: token => auth.verifyIdToken(token, true), ...discovery });
 await app.listen({ host: process.env.HOST || '127.0.0.1', port });
 console.log('API listening');
 const stop = async () => { await app.close(); await pool.end(); };

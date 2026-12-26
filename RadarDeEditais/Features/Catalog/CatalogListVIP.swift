@@ -155,14 +155,16 @@ enum CatalogListResponse {
         presenter.present(.started(reset: true))
     }
 
-    func refresh(query: String, filters: CatalogFilters = CatalogFilters()) async {
+    func refresh(query: String, filters: CatalogFilters = CatalogFilters(), retainingItems: Bool = false) async {
         generation += 1
         let current = generation
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let retain = retainingItems && term == activeTerm && filters == activeFilters
         activeTerm = term
         activeFilters = filters
-        items = []; nextOffset = nil; loading = true
-        presenter.present(.started(reset: true))
+        if !retain { items = []; nextOffset = nil }
+        loading = true
+        presenter.present(.started(reset: !retain))
         do {
             try await Task.sleep(nanoseconds: debounceNanoseconds)
             let page = try await api.list(query: term, offset: 0, filters: filters)

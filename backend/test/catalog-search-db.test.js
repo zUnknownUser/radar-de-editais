@@ -120,3 +120,48 @@ test('combined filters use published metadata before pagination with matching re
     await pool.end();
   }
 });
+
+test('upcoming order uses dated milestones before paging and retains undated notices beyond ten', { skip: !url }, async () => {
+  const pool = new Pool({ connectionString: url, max: 1 });
+  const db = await pool.connect();
+  const app = createApp({ repo: repository(db), verify: async () => ({ uid: 'test' }) });
+  const area = 'Teste ' + randomUUID();
+  const page = params => app.inject({
+    url: '/v1/opportunities?' + new URLSearchParams({ area, ...params }), headers: { authorization: 'Bearer test' }
+  });
+  try {
+    await db.query('BEGIN');
+    const document = (await db.query(`INSERT INTO source_documents(url, sha256, page_count)
+      VALUES ($1, repeat('a', 64), 1) RETURNING id`, ['https://example.test/' + randomUUID()])).rows[0];
+    await db.query(`WITH dates AS (SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date AS today)
+      INSERT INTO opportunities(title,organization,area,source_id,source_page,registration_start,registration_end,exam_date,exam_date_page)
+      SELECT n::text, 'Teste', $1, $2, 1,
+        CASE WHEN n = 2 THEN today + 2 END,
+        CASE WHEN n = 2 THEN today + 30 WHEN n = 1 OR n = 14 THEN today - 1 WHEN n <= 12 THEN today + n END,
+        CASE WHEN n = 1 THEN today + 1 END, CASE WHEN n = 1 THEN 1 END
+      FROM generate_series(0,14) n, dates`, [area, document.id]);
+    await db.query(`WITH added AS (INSERT INTO sections(opportunity_id, title, position)
+      SELECT id, 'Disciplina', 0 FROM opportunities WHERE area = $1 RETURNING id)
+      INSERT INTO topics(section_id,title,position,page_start,page_end)
+      SELECT id, 'Assunto', 0, 1, 1 FROM added`, [area]);
+    await db.query("SET LOCAL radar.summary_version = '1'");
+    await db.query("UPDATE opportunities SET status='reviewed', reviewed_at=now(), reviewed_by='test' WHERE area=$1", [area]);
+    await db.query("UPDATE opportunities SET status='published' WHERE area=$1", [area]);
+    const first = (await page({ order: 'upcoming', limit: 8 })).json();
+    const next = (await page({ order: 'upcoming', limit: 8, offset: first.nextOffset })).json();
+    assert.equal(first.nextOffset, 8);
+    assert.equal(next.nextOffset, null);
+    const all = [...first.items, ...next.items];
+    assert.deepEqual(all.slice(0, 13).map(row => Number(row.title)), Array.from({ length: 13 }, (_, n) => n));
+    assert.deepEqual(all.slice(13).map(row => row.title).sort(), ['13', '14']);
+    assert.equal(all[1].registrationStatus, 'closed');
+    assert.equal(all[0].registrationStatus, 'unknown');
+    assert.equal((await page({ order: 'importance' })).statusCode, 400);
+    assert.deepEqual((await page({ order: 'updated' })).json(), (await page({})).json());
+  } finally {
+    await db.query('ROLLBACK');
+    db.release();
+    await app.close();
+    await pool.end();
+  }
+});

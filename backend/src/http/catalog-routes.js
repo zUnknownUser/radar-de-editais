@@ -15,7 +15,9 @@ const criteria = {
   registrationStatus: { type: 'string', enum: ['open', 'upcoming', 'closed', 'unknown'] },
   deadlineDays: { type: 'string', enum: ['0', '7', '15', '30'] }
 };
-const searchQuery = { ...page, properties: { ...page.properties, ...criteria } };
+const searchQuery = { ...page, properties: {
+  ...page.properties, ...criteria, order: { type: 'string', enum: ['updated', 'upcoming'] }
+} };
 const countQuery = { type: 'object', additionalProperties: false, properties: criteria };
 const emptyQuery = { type: 'object', additionalProperties: false, properties: {} };
 

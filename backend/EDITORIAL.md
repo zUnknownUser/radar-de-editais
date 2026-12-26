@@ -136,3 +136,66 @@ Em banco isolado já migrado, `node src/monitor/monitor-status-cli.js` usa `DATA
 `claimable_due` conta fontes habilitadas vencidas sem lease ativo; `active_leases` e `expired_leases` são totais naquele instante, não prova de que o processo está vivo. `failing` conta fontes habilitadas com falhas consecutivas; `never_completed_check` conta fontes habilitadas com ausência de `last_checked_at`, que é atualizado na conclusão, não em falhas. `most_recent_completed_check_at` não comprova saúde atual. Fila pendente inclui reabertas; `oldest_pending_at` usa primeira descoberta, não momento de reabertura. Nenhuma fonte configurada não significa saúde OK.
 
 O snapshot não mede liveness, durabilidade de arquivos, completude ou qualidade editorial; faltam supervisão, alertas, backup/restauração, limites e autorização operacional antes de uso em produção. Consultas agregadas percorrem as tabelas; avaliar custo conforme crescimento.
+
+## Resumo com evidência por página
+
+A migração `016_editorial_summary.sql` é necessária antes de executar a versão atual do servidor, mesmo com a descoberta interna desligada. Atualizar também as CLIs. O banco bloqueia transições para revisão e publicação de registros com resumo por editores antigos que desconhecem esses campos. O sinal de versão da transação é uma proteção de compatibilidade. Não autentica o editor nem impede manipulação por SQL privilegiado.
+
+Na importação de um rascunho, `summary` é opcional. Exemplo inteiramente fictício de um cargo com suas próprias condições e prova.
+
+```json
+{
+  "title": "Concurso de exemplo",
+  "organization": "Órgão fictício",
+  "area": "Saúde",
+  "sourcePage": 1,
+  "summary": {
+    "role": { "value": "Técnico", "page": 2 },
+    "salary": { "value": "R$ 30,00 por hora, até 20 horas semanais", "page": 2 },
+    "examDate": { "value": "2028-02-29", "page": 4 }
+  },
+  "sections": [
+    { "title": "Matemática", "topics": [
+      { "title": "Frações", "pageStart": 5, "pageEnd": 6 }
+    ] }
+  ]
+}
+```
+
+Omitir cada campo desconhecido. Se nada estiver confirmado, omitir o objeto inteiro. Cargo aceita até 200 caracteres e remuneração até 500. Preservar a unidade, jornada e condições verificadas. A data é civil no formato `AAAA-MM-DD`. Cada valor exige página do PDF, contando a partir de 1. A estrutura de matérias continua em `sections` e `topics` com intervalos de páginas. Havendo vários cargos com condições ou programas diferentes, preparar rascunhos distintos e chaves próprias para as versões verificadas. Não misturar salários, datas ou provas.
+
+A importação e a inspeção exigem páginas existentes no PDF e na execução. O digest inclui o resumo e o conteúdo das páginas citadas. A presença da página não garante a veracidade do texto. Conferir o original e as retificações pessoalmente, inclusive páginas sem texto extraído. Retratos antigos sem resumo conservam os hashes anteriores. A edição `metadata` não altera o resumo. Para corrigir o resumo, preparar um novo rascunho com nova chave e retirar a versão desatualizada antes de publicar a substituta.
+
+## Preparação automática e leitura privada
+
+A [busca por interesse](SEARCH.md) pode reutilizar uma ingestão completa e retornar uma seleção limitada de trechos ao solicitante. Isso não cria um rascunho, uma revisão, um vínculo editorial ou um item do catálogo. Antes de importar, conferir que `preparation.attempt_id` é o mesmo de `last_collection.id`, o estado é `complete` e a execução pertence à mesma URL e ao mesmo SHA-256. A preparação pode ficar temporariamente ausente após reobservação, inclusive quando o arquivo não mudou.
+
+## Associar um achado ao rascunho
+
+O vínculo da migração `015_discovery_editorial_links.sql` é opcional e histórico. A ligação é feita pelo operador local após conferir o documento. Ela não cadastra URLs no monitor, não faz requisições de rede ao portal e não altera o estado de triagem ou do catálogo.
+
+Para as fontes `receita-federal-2026` e `ufopa-pa`, conferir o campo `document`, os recibos da tentativa, a primeira página e todos os atos posteriores antes de vincular. Um sinal `check_later_act` requer conferir a publicação mais recente no portal. Se houver mudança de conteúdo, não apresentar o PDF inicial como versão consolidada. Verificar manualmente cargo, remuneração, matérias, datas e respectivas páginas. Se a descoberta guardou uma cópia autorizada, pode-se usar `<DISCOVERY_PDF_ARCHIVE>/<sha256>.pdf` como entrada local da ingestão após conferência. Manter o arquivo editorial em `RADAR_PDF_ARCHIVE`. Não acionar novo download apenas para repetir o teste.
+
+Nessas duas fontes o novo vínculo exige ainda URL e SHA-256 iguais ao PDF da descoberta, com a cadeia de recibos da última coleta bem-sucedida da fonte. Retrato substituído ou ausente nesse lote causa `LINK_SOURCE_CONFLICT`. O replay do pedido original continua sendo confirmação histórica. Uma mudança no portal não retira automaticamente uma publicação existente. A equipe precisa reavaliá-la. A descoberta não cria cadastros no monitor.
+
+1. Inspecionar o candidato na [API interna de descoberta](DISCOVERY.md). Conferir órgão, modalidade, número, atos posteriores e procedência. Registrar a triagem para `reviewed` e guardar o `eventId` retornado como string decimal. Confirmar que ainda é o `latest_review_event_id` do mesmo candidato.
+2. Verificar na fonte a URL HTTPS direta e a correspondência do arquivo. Arquivar e ingerir o PDF pelo fluxo documentado acima. Importar um rascunho e usar `inspect` para conferir ID, execução, URL, SHA-256, conteúdo, páginas e digest.
+3. Criar um arquivo JSON UTF-8 de até 16 KiB com os campos da tabela. Configurar `DATABASE_URL` e `RADAR_PDF_ARCHIVE` absoluto apontando para o arquivo de originais confiável. Executar `node src/discovery/editorial-link-cli.js vinculo.json`.
+4. Conferir o vínculo retornado e o rascunho. As transições editoriais `review` e `publish` exigem conferência humana e comandos separados com o digest do rascunho. Uma reabertura de triagem não retira uma publicação existente. Se houver erro, retirar a publicação no fluxo editorial.
+
+| Campos do pedido | Origem |
+| --- | --- |
+| `source`, `fingerprint`, `reviewEventId` | ID explícito da fonte registrada, SHA-256 do retrato e ID do último evento de triagem |
+| `opportunityId`, `digest` | UUID do rascunho e digest atual devolvidos por `inspect` |
+| `url`, `sha256` | URL HTTPS canônica exata do documento sem credenciais, consulta, fragmento, IP literal ou porta não padrão e SHA-256 do PDF original |
+| `requestId`, `actor`, `reason` | UUID do pedido, operador declarado (até 128 caracteres) e motivo (até 500), sem segredos nem informações pessoais desnecessárias |
+
+A CLI relê `<sha256>.pdf` no diretório confiável e verifica tipo, tamanho, assinatura e hash, inclusive na repetição do pedido. `LINK_ARCHIVE` exige verificar o original e o diretório. Essa verificação é pontual e anterior à transação. A função de persistência `linkDraft` verifica o banco. As operações sobre arquivos e banco não são atômicas entre si.
+
+Um novo vínculo exige o fingerprint do conteúdo armazenado, triagem ainda válida, rascunho e digest atuais, mesma URL, documento e execução completa com o mesmo hash. `LINK_SNAPSHOT_CONFLICT`, `LINK_REVIEW_CONFLICT`, `LINK_CONTENT_CONFLICT` ou `LINK_SOURCE_CONFLICT` exigem nova inspeção. Repetir a mesma chave com a mesma entrada devolve o registro histórico. Outra entrada com a mesma chave conflita. Uma nova chave para o mesmo evento, rascunho e digest também conflita. Reabertura, nova revisão e edição não reescrevem vínculos anteriores.
+
+## Entrega no catálogo autenticado
+
+`GET /v1/opportunities/:id` mostra apenas editais publicados, com `source.url`, `source.sha256`, `source.page`, matérias e, se informado, `summary`. A URL aponta à origem conferida pelo operador. Não há serviço de download do arquivo local ou garantia de que o host continuará servindo a mesma versão. Dados privados de descoberta e auditoria não vão para o catálogo.
+
+A lista mantém a ordenação padrão por atualização, também disponível com `order=updated`. Usar `GET /v1/opportunities?order=upcoming` para priorizar a data conhecida mais próxima a partir de hoje em `America/Sao_Paulo`, considerando início e fim das inscrições e prova. Empates usam atualização e ID. Registros sem datas futuras continuam acessíveis ao final. A ordenação ocorre antes da paginação. Usar `nextOffset` até o fim, mantendo os filtros. O parâmetro de ordenação vale só para a lista. Prova futura não implica inscrições abertas. `registrationStatus` permanece independente e não é inferido da descoberta.
