@@ -1,4 +1,6 @@
 'use strict';
+const { setTimeout: delay } = require('node:timers/promises');
+const { work: searchWork, options: searchOptions } = require('./search/worker');
 const { searchStore } = require('./search/store');
 const { discoveryOptions } = require('./discovery/server-options');
 const { Pool } = require('pg');
@@ -24,9 +26,25 @@ const firebase = initializeApp(firebaseOptions(process.env));
 const auth = getAuth(firebase);
   const discovery = await discoveryOptions(process.env, pool);
   const app = createApp({ repo, searches, verify: token => auth.verifyIdToken(token, true), ...discovery });
+  const workerOptions = await searchOptions(process.env);
+  const workerStop = new AbortController();
 await app.listen({ host: process.env.HOST || '127.0.0.1', port });
 console.log('API listening');
-const stop = async () => { await app.close(); await pool.end(); };
+  const worker = (async () => {
+    while (!workerStop.signal.aborted) {
+      try { await searchWork(pool, workerOptions, workerStop.signal); }
+      catch (_) { if (!workerStop.signal.aborted) console.error({ event: 'search_worker_failed' }); }
+      if (!workerStop.signal.aborted) await delay(15000, undefined, { signal: workerStop.signal }).catch(() => {});
+    }
+  })();
+  let stopping;
+  const stop = () => {
+    if (!stopping) {
+      workerStop.abort();
+      stopping = (async () => { await app.close(); await worker; await pool.end(); })();
+    }
+    return stopping;
+  };
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);
 } catch (err) { await pool.end(); throw err; }
